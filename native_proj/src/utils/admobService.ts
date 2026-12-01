@@ -23,7 +23,19 @@ export interface InterstitialAdResult {
   shown: boolean;
 }
 
+export interface BannerAdModule {
+  BannerAd: GoogleMobileAdsSDK['BannerAd'];
+  BannerAdSize: GoogleMobileAdsSDK['BannerAdSize'];
+  unitId: string;
+}
+
 // Official Google AdMob Test Ad Unit IDs (safe for testing, zero policy risk)
+const TEST_ADAPTIVE_BANNER_UNIT_ID = Platform.select({
+  ios: 'ca-app-pub-3940256099942544/2435281174',
+  android: 'ca-app-pub-3940256099942544/9214589741',
+  default: 'ca-app-pub-3940256099942544/9214589741',
+});
+
 const TEST_REWARDED_UNIT_ID = Platform.select({
   ios: 'ca-app-pub-3940256099942544/1712485313',
   android: 'ca-app-pub-3940256099942544/5224354917',
@@ -119,6 +131,32 @@ function getAdMobSDK(): GoogleMobileAdsSDK | null {
 
 export function isAdMobSupported(): boolean {
   return getAdMobSDK() !== null;
+}
+
+export function isAdMobInitialized(): boolean {
+  return sdkInitialized;
+}
+
+/**
+ * Safely returns the native BannerAd component, BannerAdSize enum, and official
+ * Google Test Adaptive Banner unit ID. Returns null in Expo Go / web so the app
+ * never crashes when the native AdMob module is absent.
+ */
+export function getBannerAdModule(): BannerAdModule | null {
+  const sdk = getAdMobSDK();
+  if (!sdk || !sdk.BannerAd || !sdk.BannerAdSize) {
+    return null;
+  }
+  const unitId =
+    sdk.TestIds?.ADAPTIVE_BANNER ||
+    sdk.TestIds?.BANNER ||
+    TEST_ADAPTIVE_BANNER_UNIT_ID;
+
+  return {
+    BannerAd: sdk.BannerAd,
+    BannerAdSize: sdk.BannerAdSize,
+    unitId,
+  };
 }
 
 function safeDestroy(ad: { destroy?: () => void } | null | undefined): void {

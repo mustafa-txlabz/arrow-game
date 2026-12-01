@@ -141,7 +141,16 @@ export function LevelCompleteModal({
   const starAnims = [star1, star2, star3];
 
   return (
-    <Modal visible={visible && !isAdShowing} transparent animationType="fade">
+    <Modal
+      visible={visible && !isAdShowing}
+      transparent
+      animationType="fade"
+      onRequestClose={() => {
+        if (!isAdShowing) {
+          onBackHome();
+        }
+      }}
+    >
       <View style={styles.overlay}>
         <View pointerEvents="none" style={styles.topGlow} />
         <View pointerEvents="none" style={styles.bottomGlow} />

@@ -42,8 +42,6 @@ export interface PlayerProgress {
   currentLevel: number;
   highestUnlockedLevel: number;
   hints: number;
-  lastDailyClaimDate: string | null;
-  dailyStreak: number;
 }
 
 export type AdPlacement =

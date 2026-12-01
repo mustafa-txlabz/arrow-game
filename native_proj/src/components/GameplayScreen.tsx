@@ -1245,6 +1245,11 @@ export function GameplayScreen({
         visible={statusModal === 'failed' && !isAdShowing}
         transparent
         animationType="fade"
+        onRequestClose={() => {
+          if (!isAdShowing) {
+            onBackHome();
+          }
+        }}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>

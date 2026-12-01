@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SplashScreen from 'expo-splash-screen';
 import { GameplayScreen } from './components/GameplayScreen';
 import { HomeScreen } from './components/HomeScreen';
-import { DailyBonusModal, SettingsModal } from './components/Modals';
+import { SettingsModal } from './components/Modals';
 import type {
   AdPlacement,
   GameSettings,
@@ -21,13 +28,13 @@ import { feedback } from './utils/soundAndHaptics';
 
 const PROGRESS_STORAGE_KEY = 'arrow_escape_progress_v1';
 const SETTINGS_STORAGE_KEY = 'arrow_escape_settings_v1';
+const EXIT_CONFIRM_WINDOW_MS = 2000;
+const MIN_SPLASH_DURATION_MS = 550;
 
 const DEFAULT_PROGRESS: PlayerProgress = {
   currentLevel: 1,
   highestUnlockedLevel: 1,
   hints: 3,
-  lastDailyClaimDate: null,
-  dailyStreak: 0,
 };
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -35,13 +42,6 @@ const DEFAULT_SETTINGS: GameSettings = {
   music: false,
   haptics: true,
 };
-
-function getTodayKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate()
-  ).padStart(2, '0')}`;
-}
 
 function sanitizeProgress(raw: string | null): PlayerProgress {
   if (!raw) return DEFAULT_PROGRESS;
@@ -61,14 +61,6 @@ function sanitizeProgress(raw: string | null): PlayerProgress {
         typeof parsed.hints === 'number' && parsed.hints >= 0
           ? parsed.hints
           : DEFAULT_PROGRESS.hints,
-      lastDailyClaimDate:
-        typeof parsed.lastDailyClaimDate === 'string'
-          ? parsed.lastDailyClaimDate
-          : null,
-      dailyStreak:
-        typeof parsed.dailyStreak === 'number' && parsed.dailyStreak >= 0
-          ? parsed.dailyStreak
-          : DEFAULT_PROGRESS.dailyStreak,
     };
   } catch {
     return DEFAULT_PROGRESS;
@@ -81,16 +73,21 @@ export default function App() {
   const [progress, setProgress] = useState<PlayerProgress>(DEFAULT_PROGRESS);
   const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [dailyOpen, setDailyOpen] = useState(false);
+  const [homeVisitKey, setHomeVisitKey] = useState(0);
   const [adBusy, setAdBusy] = useState(false);
   const [adNotice, setAdNotice] = useState<string | null>(null);
 
   const adBusyRef = useRef(false);
+  const exitingRef = useRef(false);
+  const lastBackPressRef = useRef(0);
+  const progressRef = useRef<PlayerProgress>(DEFAULT_PROGRESS);
+  const settingsRef = useRef<GameSettings>(DEFAULT_SETTINGS);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const canClaimDaily = progress.lastDailyClaimDate !== getTodayKey();
+  progressRef.current = progress;
+  settingsRef.current = settings;
 
-  const showAdNotice = useCallback((message: string) => {
+  const showAdNotice = useCallback((message: string, durationMs = 3400) => {
     if (noticeTimerRef.current) {
       clearTimeout(noticeTimerRef.current);
     }
@@ -98,7 +95,7 @@ export default function App() {
     noticeTimerRef.current = setTimeout(() => {
       noticeTimerRef.current = null;
       setAdNotice(null);
-    }, 3400);
+    }, durationMs);
   }, []);
 
   // Clean up toast timer on unmount
@@ -122,6 +119,7 @@ export default function App() {
   // Load persisted progress and settings from AsyncStorage on startup
   useEffect(() => {
     let active = true;
+    const bootStartedAt = Date.now();
     (async () => {
       try {
         const [rawProgress, rawSettings] = await Promise.all([
@@ -129,14 +127,24 @@ export default function App() {
           AsyncStorage.getItem(SETTINGS_STORAGE_KEY),
         ]);
         if (!active) return;
-        setProgress(sanitizeProgress(rawProgress));
+        const nextProgress = sanitizeProgress(rawProgress);
+        progressRef.current = nextProgress;
+        setProgress(nextProgress);
         if (rawSettings) {
           const parsedSettings = JSON.parse(rawSettings) as Partial<GameSettings>;
-          setSettings({ ...DEFAULT_SETTINGS, ...parsedSettings });
+          const nextSettings = { ...DEFAULT_SETTINGS, ...parsedSettings };
+          settingsRef.current = nextSettings;
+          setSettings(nextSettings);
         }
       } catch {
         // Fallback cleanly to defaults
       } finally {
+        // Keep splash visible briefly so cold launch transitions smoothly
+        const elapsed = Date.now() - bootStartedAt;
+        const remaining = MIN_SPLASH_DURATION_MS - elapsed;
+        if (remaining > 0) {
+          await new Promise((resolve) => setTimeout(resolve, remaining));
+        }
         if (active) setHydrated(true);
       }
     })();
@@ -171,6 +179,9 @@ export default function App() {
     feedback.unlock();
     feedback.playTap();
     setCurrentScreen(screen);
+    if (screen === 'home') {
+      setHomeVisitKey((prev) => prev + 1);
+    }
   }, []);
 
   const handleLevelComplete = useCallback(() => {
@@ -257,29 +268,97 @@ export default function App() {
     [showAdNotice]
   );
 
-  const handleClaimDaily = useCallback((hintsEarned: number) => {
-    const today = getTodayKey();
-    feedback.unlock();
-    feedback.playReward();
-    setProgress((prev) => {
-      if (prev.lastDailyClaimDate === today) return prev;
-      return {
-        ...prev,
-        hints: prev.hints + hintsEarned,
-        lastDailyClaimDate: today,
-        dailyStreak: prev.dailyStreak + 1,
-      };
-    });
-  }, []);
-
   const handleResetProgress = useCallback(() => {
     feedback.playTap();
     setProgress(DEFAULT_PROGRESS);
     setCurrentScreen('home');
+    setHomeVisitKey((prev) => prev + 1);
   }, []);
 
+  // Reset double-back exit timer whenever screen or modal state changes
+  useEffect(() => {
+    lastBackPressRef.current = 0;
+  }, [currentScreen, settingsOpen]);
+
+  // Handle Android hardware Back button & Back gesture across all screens/modals
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        // Ignore back presses while an ad request or exit teardown is in progress
+        if (adBusyRef.current || exitingRef.current) {
+          return true;
+        }
+
+        // 1. Close Settings modal first if open
+        if (settingsOpen) {
+          feedback.playTap();
+          setSettingsOpen(false);
+          return true;
+        }
+
+        // 2. From Gameplay screen, return to Home while preserving current level progress
+        if (currentScreen === 'game') {
+          navigateTo('home');
+          return true;
+        }
+
+        // 3. On Home screen, require double-press Back within 2 seconds to exit cleanly
+        const now = Date.now();
+        if (now - lastBackPressRef.current <= EXIT_CONFIRM_WINDOW_MS) {
+          exitingRef.current = true;
+          lastBackPressRef.current = 0;
+          if (noticeTimerRef.current) {
+            clearTimeout(noticeTimerRef.current);
+            noticeTimerRef.current = null;
+          }
+          setAdNotice(null);
+
+          // Flush latest level progress & settings to disk BEFORE terminating process
+          void (async () => {
+            try {
+              await AsyncStorage.multiSet([
+                [PROGRESS_STORAGE_KEY, JSON.stringify(progressRef.current)],
+                [SETTINGS_STORAGE_KEY, JSON.stringify(settingsRef.current)],
+              ]);
+            } catch {
+              // Best-effort flush; progress is also persisted on every state change
+            } finally {
+              BackHandler.exitApp();
+            }
+          })();
+
+          return true;
+        }
+
+        lastBackPressRef.current = now;
+        feedback.unlock();
+        feedback.playTap();
+        showAdNotice('Press back again to exit', EXIT_CONFIRM_WINDOW_MS);
+        return true;
+      }
+    );
+
+    return () => {
+      subscription.remove();
+    };
+  }, [currentScreen, settingsOpen, navigateTo, showAdNotice]);
+
   if (!hydrated) {
-    return <View style={styles.container} />;
+    return (
+      <View style={styles.splashFallback}>
+        <Text style={styles.splashTitle}>
+          ARROW <Text style={styles.splashTitleAccent}>ESCAPE</Text>
+        </Text>
+        <ActivityIndicator
+          size="small"
+          color="#2589FF"
+          style={styles.splashSpinner}
+        />
+      </View>
+    );
   }
 
   return (
@@ -287,13 +366,9 @@ export default function App() {
       {currentScreen === 'home' && (
         <HomeScreen
           progress={progress}
-          canClaimDaily={canClaimDaily}
+          bannerRefreshKey={homeVisitKey}
+          bannerPaused={settingsOpen || adBusy}
           onPlay={() => navigateTo('game')}
-          onOpenDaily={() => {
-            feedback.unlock();
-            feedback.playTap();
-            setDailyOpen(true);
-          }}
           onOpenSettings={() => {
             feedback.unlock();
             feedback.playTap();
@@ -332,14 +407,6 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
       />
 
-      <DailyBonusModal
-        open={dailyOpen}
-        canClaim={canClaimDaily}
-        streak={progress.dailyStreak}
-        onClaim={handleClaimDaily}
-        onClose={() => setDailyOpen(false)}
-      />
-
       {adBusy && (
         <View style={styles.adLoadingBackdrop}>
           <View style={styles.adLoadingCard}>
@@ -364,6 +431,24 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F5F8FC',
+  },
+  splashFallback: {
+    flex: 1,
+    backgroundColor: '#F5F8FC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splashTitle: {
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    color: '#0F172A',
+  },
+  splashTitleAccent: {
+    color: '#2589FF',
+  },
+  splashSpinner: {
+    marginTop: 18,
   },
   adLoadingBackdrop: {
     position: 'absolute',
@@ -399,7 +484,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 20,
     right: 20,
-    bottom: 44,
+    bottom: 96,
     alignItems: 'center',
     zIndex: 50,
   },

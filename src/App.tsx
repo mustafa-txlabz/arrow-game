@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 import { GameplayScreen } from './components/GameplayScreen';
 import { HomeScreen } from './components/HomeScreen';
-import { DailyBonusModal, SettingsModal } from './components/Modals';
+import { SettingsModal } from './components/Modals';
 import type {
   AdPlacement,
   GameSettings,
@@ -27,8 +27,6 @@ const DEFAULT_PROGRESS: PlayerProgress = {
   currentLevel: 1,
   highestUnlockedLevel: 1,
   hints: 3,
-  lastDailyClaimDate: null,
-  dailyStreak: 0,
 };
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -36,13 +34,6 @@ const DEFAULT_SETTINGS: GameSettings = {
   music: false,
   haptics: true,
 };
-
-function getTodayKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate()
-  ).padStart(2, '0')}`;
-}
 
 function loadProgress(): PlayerProgress {
   try {
@@ -63,14 +54,6 @@ function loadProgress(): PlayerProgress {
         typeof parsed.hints === 'number' && parsed.hints >= 0
           ? parsed.hints
           : DEFAULT_PROGRESS.hints,
-      lastDailyClaimDate:
-        typeof parsed.lastDailyClaimDate === 'string'
-          ? parsed.lastDailyClaimDate
-          : null,
-      dailyStreak:
-        typeof parsed.dailyStreak === 'number' && parsed.dailyStreak >= 0
-          ? parsed.dailyStreak
-          : DEFAULT_PROGRESS.dailyStreak,
     };
   } catch {
     return DEFAULT_PROGRESS;
@@ -97,14 +80,11 @@ export default function App() {
   const [progress, setProgress] = useState<PlayerProgress>(loadProgress);
   const [settings, setSettings] = useState<GameSettings>(loadSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [dailyOpen, setDailyOpen] = useState(false);
   const [adBusy, setAdBusy] = useState(false);
   const [adNotice, setAdNotice] = useState<string | null>(null);
 
   const adBusyRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
-
-  const canClaimDaily = progress.lastDailyClaimDate !== getTodayKey();
 
   const showAdNotice = useCallback((message: string) => {
     if (noticeTimerRef.current !== null) {
@@ -232,21 +212,6 @@ export default function App() {
     [showAdNotice]
   );
 
-  const handleClaimDaily = useCallback((hintsEarned: number) => {
-    const today = getTodayKey();
-    feedback.unlock();
-    feedback.playReward();
-    setProgress((prev) => {
-      if (prev.lastDailyClaimDate === today) return prev;
-      return {
-        ...prev,
-        hints: prev.hints + hintsEarned,
-        lastDailyClaimDate: today,
-        dailyStreak: prev.dailyStreak + 1,
-      };
-    });
-  }, []);
-
   const handleResetProgress = useCallback(() => {
     feedback.playTap();
     setProgress(DEFAULT_PROGRESS);
@@ -269,13 +234,7 @@ export default function App() {
             >
               <HomeScreen
                 progress={progress}
-                canClaimDaily={canClaimDaily}
                 onPlay={() => navigateTo('game')}
-                onOpenDaily={() => {
-                  feedback.unlock();
-                  feedback.playTap();
-                  setDailyOpen(true);
-                }}
                 onOpenSettings={() => {
                   feedback.unlock();
                   feedback.playTap();
@@ -322,14 +281,6 @@ export default function App() {
           }}
           onResetProgress={handleResetProgress}
           onClose={() => setSettingsOpen(false)}
-        />
-
-        <DailyBonusModal
-          open={dailyOpen}
-          canClaim={canClaimDaily}
-          streak={progress.dailyStreak}
-          onClaim={handleClaimDaily}
-          onClose={() => setDailyOpen(false)}
         />
 
         {adBusy && (

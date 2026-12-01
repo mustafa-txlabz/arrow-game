@@ -10,14 +10,15 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, G, Path } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Gift, Lightbulb, Play, Settings, Video } from 'lucide-react-native';
+import { Lightbulb, Play, Settings, Video } from 'lucide-react-native';
 import type { PlayerProgress } from '../types/game';
+import { HomeBannerAd } from './HomeBannerAd';
 
 interface HomeScreenProps {
   progress: PlayerProgress;
-  canClaimDaily: boolean;
+  bannerRefreshKey: number;
+  bannerPaused: boolean;
   onPlay: () => void;
-  onOpenDaily: () => void;
   onOpenSettings: () => void;
   onWatchFreeHintAd: () => void;
 }
@@ -29,9 +30,9 @@ const PREVIEW_COORDS = [24, 64, 104, 144];
  */
 export function HomeScreen({
   progress,
-  canClaimDaily,
+  bannerRefreshKey,
+  bannerPaused,
   onPlay,
-  onOpenDaily,
   onOpenSettings,
   onWatchFreeHintAd,
 }: HomeScreenProps) {
@@ -218,17 +219,12 @@ export function HomeScreen({
         </Animated.View>
       </View>
 
-      {/* Bottom Daily Bonus Card */}
-      <View style={styles.bottomNav}>
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={onOpenDaily}
-          style={styles.dailyButton}
-        >
-          {canClaimDaily && <View style={styles.dailyBadgeDot} />}
-          <Gift size={20} color="#10B981" strokeWidth={2.2} />
-          <Text style={styles.dailyButtonText}>Daily Bonus</Text>
-        </TouchableOpacity>
+      {/* Bottom AdMob Banner Slot */}
+      <View style={styles.bottomBannerWrap}>
+        <HomeBannerAd
+          refreshKey={bannerRefreshKey}
+          paused={bannerPaused}
+        />
       </View>
     </SafeAreaView>
   );
@@ -380,44 +376,11 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
     color: '#FFFFFF',
   },
-  bottomNav: {
-    width: '100%',
-    maxWidth: 300,
-    alignSelf: 'center',
+  bottomBannerWrap: {
+    marginHorizontal: -20,
     paddingTop: 8,
-    zIndex: 10,
-  },
-  dailyButton: {
-    position: 'relative',
-    minHeight: 56,
-    borderRadius: 16,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.85)',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    elevation: 3,
-  },
-  dailyBadgeDot: {
-    position: 'absolute',
-    top: 10,
-    right: 14,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#10B981',
-  },
-  dailyButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#1E293B',
+    zIndex: 10,
   },
 });

@@ -1,12 +1,10 @@
 import { motion } from 'motion/react';
-import { Gift, Lightbulb, Play, Settings, Video } from 'lucide-react';
+import { Lightbulb, Play, Settings, Video } from 'lucide-react';
 import type { PlayerProgress } from '../types/game';
 
 interface HomeScreenProps {
   progress: PlayerProgress;
-  canClaimDaily: boolean;
   onPlay: () => void;
-  onOpenDaily: () => void;
   onOpenSettings: () => void;
   onWatchFreeHintAd: () => void;
 }
@@ -18,9 +16,7 @@ interface HomeScreenProps {
  */
 export function HomeScreen({
   progress,
-  canClaimDaily,
   onPlay,
-  onOpenDaily,
   onOpenSettings,
   onWatchFreeHintAd,
 }: HomeScreenProps) {
@@ -164,26 +160,8 @@ export function HomeScreen({
         </div>
       </section>
 
-      {/* Secondary Bottom Navigation Hub */}
-      <nav
-        aria-label="Game menu navigation"
-        className="relative z-10 mx-auto w-full max-w-[300px] pt-2"
-      >
-        <button
-          type="button"
-          onClick={onOpenDaily}
-          className="relative flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-white px-4 py-2.5 text-slate-800 shadow-[0_8px_20px_-6px_rgba(15,23,42,0.08)] ring-1 ring-slate-200/80 transition-transform active:scale-95"
-        >
-          {canClaimDaily && (
-            <span
-              className="absolute top-2.5 right-3.5 h-2 w-2 rounded-full bg-emerald-500"
-              aria-label="Daily reward available"
-            />
-          )}
-          <Gift className="h-5 w-5 text-emerald-500" aria-hidden="true" />
-          <span className="text-xs font-semibold">Daily Bonus</span>
-        </button>
-      </nav>
+      {/* Bottom layout spacer mirroring native Home banner slot */}
+      <div className="relative z-10 min-h-[60px] w-full pt-2" aria-hidden="true" />
     </div>
   );
 }

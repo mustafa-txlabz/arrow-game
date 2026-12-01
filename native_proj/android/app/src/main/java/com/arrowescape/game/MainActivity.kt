@@ -1,8 +1,10 @@
 package com.arrowescape.game
 import expo.modules.splashscreen.SplashScreenManager
 
-import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -45,21 +47,19 @@ class MainActivity : ReactActivity() {
   }
 
   /**
-    * Align the back button behavior with Android S
-    * where moving root activities to background instead of finishing activities.
-    * @see <a href="https://developer.android.com/reference/android/app/Activity#onBackPressed()">onBackPressed</a>
-    */
+   * Called when JS confirms a double-back exit from the Home screen via BackHandler.exitApp().
+   * Finishes the Activity & removes the task, then terminates the process after lifecycle
+   * teardown so reopening the app performs a genuine cold start with the native Splash Screen.
+   */
   override fun invokeDefaultOnBackPressed() {
-      if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
-          if (!moveTaskToBack(false)) {
-              // For non-root activities, use the default implementation to finish them.
-              super.invokeDefaultOnBackPressed()
-          }
-          return
-      }
-
-      // Use the default back button implementation on Android S
-      // because it's doing more than [Activity.moveTaskToBack] in fact.
-      super.invokeDefaultOnBackPressed()
+    try {
+      finishAffinity()
+      finishAndRemoveTask()
+    } catch (_: Throwable) {
+      finish()
+    }
+    Handler(Looper.getMainLooper()).postDelayed({
+      Process.killProcess(Process.myPid())
+    }, 150)
   }
 }
