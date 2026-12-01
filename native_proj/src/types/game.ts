@@ -25,10 +25,30 @@ export interface ArrowTile {
   bumpDurationMs?: number;
 }
 
+export type PuzzleShape =
+  | 'square'
+  | 'rect_horizontal'
+  | 'rect_vertical'
+  | 'triangle'
+  | 'diamond'
+  | 'circle'
+  | 'hexagon'
+  | 'cross'
+  | 'leaf'
+  | 'apple'
+  | 'pear'
+  | 'strawberry'
+  | 'cherry'
+  | 'pineapple'
+  | 'heart'
+  | 'random_blob'
+  | 'random_poly';
+
 export interface GeneratedLevel {
   level: number;
   gridSize: number;
   difficulty: Difficulty;
+  shape: PuzzleShape;
   arrows: ArrowTile[];
 }
 

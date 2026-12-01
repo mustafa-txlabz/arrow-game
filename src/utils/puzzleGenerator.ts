@@ -4,6 +4,7 @@ import type {
   Direction,
   GeneratedLevel,
   GridPoint,
+  PuzzleShape,
 } from '../types/game';
 
 const DIRECTIONS: Direction[] = ['UP', 'RIGHT', 'DOWN', 'LEFT'];
@@ -175,6 +176,538 @@ export function getGridSizeForLevel(level: number): number {
   return Math.min(MAX_GRID_SIZE, 24 + post100Step * 2);
 }
 
+const SMALL_GRID_SHAPES: Array<{ shape: PuzzleShape; weight: number }> = [
+  { shape: 'square', weight: 1.5 },
+  { shape: 'rect_horizontal', weight: 1.3 },
+  { shape: 'rect_vertical', weight: 1.3 },
+  { shape: 'diamond', weight: 1.3 },
+  { shape: 'triangle', weight: 1.3 },
+  { shape: 'circle', weight: 1.1 },
+  { shape: 'hexagon', weight: 1.0 },
+  { shape: 'cross', weight: 0.9 },
+];
+
+const ALL_SHAPES: Array<{ shape: PuzzleShape; weight: number }> = [
+  { shape: 'square', weight: 1.45 },
+  { shape: 'rect_horizontal', weight: 1.3 },
+  { shape: 'rect_vertical', weight: 1.3 },
+  { shape: 'triangle', weight: 1.3 },
+  { shape: 'diamond', weight: 1.25 },
+  { shape: 'circle', weight: 1.1 },
+  { shape: 'hexagon', weight: 1.0 },
+  { shape: 'cross', weight: 0.9 },
+  { shape: 'leaf', weight: 1.15 },
+  { shape: 'apple', weight: 1.05 },
+  { shape: 'pear', weight: 1.0 },
+  { shape: 'strawberry', weight: 1.0 },
+  { shape: 'cherry', weight: 1.0 },
+  { shape: 'pineapple', weight: 0.95 },
+  { shape: 'heart', weight: 1.15 },
+  { shape: 'random_blob', weight: 1.2 },
+  { shape: 'random_poly', weight: 1.2 },
+];
+
+const CURATED_INTRO_SHAPES: PuzzleShape[] = [
+  'square',
+  'rect_horizontal',
+  'diamond',
+  'rect_vertical',
+  'triangle',
+  'circle',
+  'leaf',
+  'heart',
+  'apple',
+];
+
+const shapeCache = new Map<number, PuzzleShape>();
+
+/**
+ * Deterministic shape selector across levels:
+ * - Lv 1–9 introduce core geometric & classic silhouettes (square, horizontal/vertical rectangles, diamond, triangle, circle, leaf, heart, apple).
+ * - Lv 10+ draws deterministically from geometric, fruit/nature, and procedural random shapes without repeating within 4 consecutive levels,
+ *   so shapes like square, diamond, rectangles, triangles, or fruits return naturally at irregular ~8–25 level intervals.
+ */
+export function getShapeForLevel(level: number): PuzzleShape {
+  const safeLevel = Math.max(1, Math.floor(level));
+  const cached = shapeCache.get(safeLevel);
+  if (cached) return cached;
+
+  const startLevel = safeLevel > 5000 ? safeLevel - 20 : 1;
+  let maxComputed = 0;
+  if (startLevel === 1) {
+    // Seed curated levels fast
+    for (let l = 1; l <= CURATED_INTRO_SHAPES.length; l++) {
+      if (!shapeCache.has(l)) {
+        shapeCache.set(l, CURATED_INTRO_SHAPES[l - 1]);
+      }
+    }
+    maxComputed = CURATED_INTRO_SHAPES.length;
+  } else {
+    maxComputed = startLevel - 1;
+  }
+
+  for (let l = maxComputed + 1; l <= safeLevel; l++) {
+    if (shapeCache.has(l)) continue;
+
+    if (l <= CURATED_INTRO_SHAPES.length) {
+      shapeCache.set(l, CURATED_INTRO_SHAPES[l - 1]);
+      continue;
+    }
+
+    const baseGrid = getGridSizeForLevel(l);
+    const pool = baseGrid <= 8 ? SMALL_GRID_SHAPES : ALL_SHAPES;
+    const recent = new Set<PuzzleShape>();
+    for (let prev = 1; prev <= 4; prev++) {
+      const prevShape = shapeCache.get(l - prev);
+      if (prevShape) recent.add(prevShape);
+    }
+
+    const eligible = pool.filter((entry) => !recent.has(entry.shape));
+    const candidates = eligible.length > 0 ? eligible : pool;
+    const totalWeight = candidates.reduce((sum, item) => sum + item.weight, 0);
+
+    const rng = mulberry32((l * 0x45d9f3b + 0x27d4eb2d) >>> 0);
+    // Mix extra step so low bits vary smoothly
+    rng();
+    let roll = rng() * totalWeight;
+    let picked = candidates[candidates.length - 1].shape;
+    for (let i = 0; i < candidates.length; i++) {
+      roll -= candidates[i].weight;
+      if (roll <= 0) {
+        picked = candidates[i].shape;
+        break;
+      }
+    }
+    shapeCache.set(l, picked);
+  }
+
+  return shapeCache.get(safeLevel) ?? 'square';
+}
+
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const wx = px - ax;
+  const wy = py - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq <= 1e-8) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / lenSq));
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
+
+function rotatedEllipseInside(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  angleRad: number
+): boolean {
+  const dx = px - cx;
+  const dy = py - cy;
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  const u = dx * cos + dy * sin;
+  const v = -dx * sin + dy * cos;
+  return (u * u) / (rx * rx) + (v * v) / (ry * ry) <= 1;
+}
+
+/**
+ * Generates a clean, 4-connected silhouette mask on a `gridSize x gridSize` board
+ * with zero isolated 1-cell orphans.
+ */
+function buildShapeMask(
+  level: number,
+  shape: PuzzleShape,
+  gridSize: number
+): { mask: Uint8Array; playableCells: number } {
+  const totalCells = gridSize * gridSize;
+  const mask = new Uint8Array(totalCells);
+
+  if (shape === 'square') {
+    mask.fill(1);
+    return { mask, playableCells: totalCells };
+  }
+
+  // Exact crisp pixel bands for horizontal & vertical rectangles
+  if (shape === 'rect_horizontal' || shape === 'rect_vertical') {
+    const band = Math.max(4, Math.min(gridSize - 2, Math.round(gridSize * 0.62)));
+    const start = Math.floor((gridSize - band) / 2);
+    const end = start + band - 1;
+    let count = 0;
+    for (let r = 0; r < gridSize; r++) {
+      for (let c = 0; c < gridSize; c++) {
+        const inside =
+          shape === 'rect_horizontal'
+            ? r >= start && r <= end
+            : c >= start && c <= end;
+        if (inside) {
+          mask[r * gridSize + c] = 1;
+          count += 1;
+        }
+      }
+    }
+    return { mask, playableCells: count };
+  }
+
+  // Normalized thickness >= 1.52 / gridSize guarantees any diagonal line/stem is strictly 4-connected
+  const stemHalfW = Math.max(0.085, 1.54 / gridSize);
+  const rng = mulberry32((level * 0x9e3779b1 + 0x3c6ef372) >>> 0);
+
+  // Precompute seeded parameters for procedural shapes once per board
+  const triInverted = rng() < 0.22;
+  const blobA2 = (rng() * 2 - 1) * 0.16;
+  const blobA3 = (rng() * 2 - 1) * 0.11;
+  const blobA4 = (rng() * 2 - 1) * 0.065;
+  const blobP2 = rng() * Math.PI * 2;
+  const blobP3 = rng() * Math.PI * 2;
+  const blobP4 = rng() * Math.PI * 2;
+  const blobTilt = rng() * Math.PI * 2;
+
+  const polyVariant = Math.floor(rng() * 6);
+  const polyRotQuarter = Math.floor(rng() * 4);
+
+  for (let r = 0; r < gridSize; r++) {
+    const ny = ((r + 0.5) / gridSize) * 2 - 1;
+    for (let c = 0; c < gridSize; c++) {
+      const nx = ((c + 0.5) / gridSize) * 2 - 1;
+      let inside = false;
+
+      switch (shape) {
+        case 'diamond': {
+          const pad = gridSize <= 8 ? 1.04 : 0.99;
+          inside = Math.abs(nx) + Math.abs(ny) <= pad;
+          break;
+        }
+
+        case 'triangle': {
+          const yCoord = triInverted ? -ny : ny;
+          if (yCoord >= -0.92 && yCoord <= 0.92) {
+            const t = (yCoord + 0.92) / 1.84;
+            const halfW = Math.max(1.05 / gridSize, 0.1 + 0.84 * t);
+            inside = Math.abs(nx) <= halfW;
+          }
+          break;
+        }
+
+        case 'circle': {
+          const rad = gridSize <= 8 ? 0.97 : 0.94;
+          inside = nx * nx + ny * ny <= rad * rad;
+          break;
+        }
+
+        case 'hexagon': {
+          const ax = Math.abs(nx);
+          const ay = Math.abs(ny);
+          inside = Math.max(ax * 1.05, ax * 0.525 + ay * 0.91) <= 0.94;
+          break;
+        }
+
+        case 'cross': {
+          const armW = gridSize <= 10 ? 0.42 : 0.37;
+          inside =
+            (Math.abs(nx) <= armW && Math.abs(ny) <= 0.94) ||
+            (Math.abs(ny) <= armW && Math.abs(nx) <= 0.94);
+          break;
+        }
+
+        case 'leaf': {
+          // Diagonal leaf blade (pointing upper-left) with curved stem (lower-right)
+          const u = (nx + ny) * 0.70710678;
+          const v = (ny - nx) * 0.70710678;
+          if (u >= -0.92 && u <= 0.54) {
+            const s = (u + 0.92) / 1.46;
+            const bladeHalfW =
+              0.72 * Math.sin(Math.pow(s, 0.76) * Math.PI) + 0.1 * (1 - s);
+            if (Math.abs(v) <= bladeHalfW) inside = true;
+          }
+          if (!inside && u >= 0.44 && u <= 0.98) {
+            const curveCenter = 0.06 * Math.sin((u - 0.44) * 5.2);
+            if (Math.abs(v - curveCenter) <= stemHalfW) inside = true;
+          }
+          break;
+        }
+
+        case 'apple': {
+          const ax = Math.abs(nx);
+          const ay = ny - 0.1;
+          const cleft =
+            ay < 0
+              ? 0.17 * Math.exp(-(ax * ax) / 0.045)
+              : -0.1 * Math.exp(-(ax * ax) / 0.032);
+          const scaleX = 0.8 - 0.14 * Math.max(-0.55, ay);
+          if (
+            (ax * ax) / (scaleX * scaleX) +
+              ((ay + cleft) * (ay + cleft)) / (0.68 * 0.68) <=
+            1.0
+          ) {
+            inside = true;
+          }
+          // Curved top stem
+          if (
+            !inside &&
+            pointToSegmentDist(nx, ny, 0.0, -0.38, 0.1, -0.84) <= stemHalfW
+          ) {
+            inside = true;
+          }
+          // Small accent leaf
+          if (
+            !inside &&
+            rotatedEllipseInside(nx, ny, 0.28, -0.68, 0.24, 0.12, -0.45)
+          ) {
+            inside = true;
+          }
+          break;
+        }
+
+        case 'pear': {
+          const dBelly = Math.hypot(nx, ny - 0.28) - 0.62;
+          const dNeck = Math.hypot(nx, ny + 0.2) - 0.37;
+          const k = 0.34;
+          const h = Math.max(k - Math.abs(dBelly - dNeck), 0) / k;
+          const smoothD = Math.min(dBelly, dNeck) - h * h * k * 0.25;
+          if (smoothD <= 0) inside = true;
+          if (
+            !inside &&
+            pointToSegmentDist(nx, ny, 0.0, -0.46, 0.08, -0.88) <= stemHalfW
+          ) {
+            inside = true;
+          }
+          break;
+        }
+
+        case 'strawberry': {
+          // Crown leaves + short top stem
+          if (
+            pointToSegmentDist(nx, ny, 0.0, -0.5, 0.0, -0.88) <= stemHalfW ||
+            (ny >= -0.66 && ny <= -0.38 && Math.abs(nx) <= 0.54)
+          ) {
+            inside = true;
+          }
+          // Berry body
+          if (!inside && ny >= -0.52 && ny <= 0.86) {
+            const topRound =
+              ny < -0.2
+                ? Math.sqrt(Math.max(0, 1 - Math.pow((-0.2 - ny) / 0.34, 2)))
+                : 1;
+            const taper =
+              ny >= -0.2
+                ? Math.pow(Math.max(0, 1 - (ny + 0.2) / 1.08), 0.6)
+                : 1;
+            const halfW = Math.max(
+              ny <= 0.78 ? 1.05 / gridSize : 0,
+              0.74 * topRound * taper
+            );
+            if (Math.abs(nx) <= halfW) inside = true;
+          }
+          break;
+        }
+
+        case 'cherry': {
+          // Twin plump round cherries
+          if (
+            Math.hypot(nx + 0.42, ny - 0.42) <= 0.39 ||
+            Math.hypot(nx - 0.42, ny - 0.42) <= 0.39
+          ) {
+            inside = true;
+          }
+          // Twin Y-stems meeting at top peak
+          if (
+            !inside &&
+            (pointToSegmentDist(nx, ny, -0.4, 0.14, 0.02, -0.78) <= stemHalfW ||
+              pointToSegmentDist(nx, ny, 0.4, 0.14, 0.02, -0.78) <= stemHalfW)
+          ) {
+            inside = true;
+          }
+          // Top side leaf
+          if (
+            !inside &&
+            rotatedEllipseInside(nx, ny, 0.28, -0.66, 0.25, 0.125, 0.35)
+          ) {
+            inside = true;
+          }
+          break;
+        }
+
+        case 'pineapple': {
+          // Oval pineapple fruit body
+          if ((nx * nx) / (0.58 * 0.58) + ((ny - 0.26) * (ny - 0.26)) / (0.62 * 0.62) <= 1) {
+            inside = true;
+          }
+          // 3-frond spiky crown
+          if (
+            !inside &&
+            (pointToSegmentDist(nx, ny, 0, -0.26, 0, -0.9) <= stemHalfW * 1.15 ||
+              pointToSegmentDist(nx, ny, -0.08, -0.26, -0.46, -0.78) <= stemHalfW * 1.05 ||
+              pointToSegmentDist(nx, ny, 0.08, -0.26, 0.46, -0.78) <= stemHalfW * 1.05)
+          ) {
+            inside = true;
+          }
+          break;
+        }
+
+        case 'heart': {
+          const hx = nx * 1.2;
+          const hy = (-ny + 0.08) * 1.16;
+          const t = hx * hx + hy * hy - 1;
+          inside = t * t * t - hx * hx * (hy * hy * hy) <= 0;
+          break;
+        }
+
+        case 'random_blob': {
+          const theta = Math.atan2(ny, nx) + blobTilt;
+          const r =
+            0.73 +
+            blobA2 * Math.cos(2 * theta + blobP2) +
+            blobA3 * Math.cos(3 * theta + blobP3) +
+            blobA4 * Math.cos(4 * theta + blobP4);
+          inside = Math.hypot(nx, ny) <= Math.min(0.95, Math.max(0.42, r));
+          break;
+        }
+
+        case 'random_poly':
+        default: {
+          if (polyVariant === 0) {
+            // Thick hollow ring / frame
+            const d = Math.hypot(nx, ny);
+            inside = d >= 0.34 && d <= 0.94;
+          } else if (polyVariant === 1) {
+            // 4-point rounded star
+            const val =
+              Math.pow(Math.abs(nx), 0.78) + Math.pow(Math.abs(ny), 0.78);
+            inside = val <= 0.96 || Math.hypot(nx, ny) <= 0.34;
+          } else if (polyVariant === 2) {
+            // Hourglass / butterfly
+            inside =
+              Math.abs(ny) <= 0.9 &&
+              Math.abs(nx) <= 0.28 + 0.62 * Math.abs(ny);
+          } else if (polyVariant === 3) {
+            // Heraldic shield
+            if (ny >= -0.88 && ny <= 0.9) {
+              const halfW =
+                ny <= 0.04
+                  ? 0.82
+                  : Math.max(
+                      ny <= 0.82 ? 1.05 / gridSize : 0,
+                      0.82 * Math.pow(Math.max(0, 1 - (ny - 0.04) / 0.88), 0.62)
+                    );
+              inside = Math.abs(nx) <= halfW;
+            }
+          } else if (polyVariant === 4) {
+            // Stepped ziggurat pyramid
+            if (ny >= -0.9 && ny <= 0.9) {
+              const halfW = ny < -0.32 ? 0.34 : ny < 0.3 ? 0.62 : 0.9;
+              inside = Math.abs(nx) <= halfW;
+            }
+          } else {
+            // Rotated bold L-bracket
+            let rx = nx;
+            let ry = ny;
+            for (let q = 0; q < polyRotQuarter; q++) {
+              const tmp = rx;
+              rx = -ry;
+              ry = tmp;
+            }
+            inside =
+              rx >= -0.9 &&
+              rx <= 0.9 &&
+              ry >= -0.9 &&
+              ry <= 0.9 &&
+              (rx <= -0.02 || ry >= 0.02);
+          }
+          break;
+        }
+      }
+
+      if (inside) {
+        mask[r * gridSize + c] = 1;
+      }
+    }
+  }
+
+  // Keep only the largest 4-connected component so stems/details are never stranded
+  const visited = new Uint8Array(totalCells);
+  let bestComponent: number[] = [];
+  const queue = new Int32Array(totalCells);
+
+  for (let i = 0; i < totalCells; i++) {
+    if (mask[i] !== 1 || visited[i] !== 0) continue;
+    let qHead = 0;
+    let qTail = 0;
+    queue[qTail++] = i;
+    visited[i] = 1;
+    const comp: number[] = [];
+
+    while (qHead < qTail) {
+      const cur = queue[qHead++];
+      comp.push(cur);
+      const cr = Math.floor(cur / gridSize);
+      const cc = cur % gridSize;
+      for (let d = 0; d < 4; d++) {
+        const nr = cr + DIR_DR[d];
+        const nc = cc + DIR_DC[d];
+        if (nr < 0 || nr >= gridSize || nc < 0 || nc >= gridSize) continue;
+        const nIdx = nr * gridSize + nc;
+        if (mask[nIdx] === 1 && visited[nIdx] === 0) {
+          visited[nIdx] = 1;
+          queue[qTail++] = nIdx;
+        }
+      }
+    }
+
+    if (comp.length > bestComponent.length) {
+      bestComponent = comp;
+    }
+  }
+
+  mask.fill(0);
+  for (let i = 0; i < bestComponent.length; i++) {
+    mask[bestComponent[i]] = 1;
+  }
+
+  // Prune any isolated 0-neighbor cell just in case
+  for (let i = 0; i < totalCells; i++) {
+    if (mask[i] !== 1) continue;
+    const cr = Math.floor(i / gridSize);
+    const cc = i % gridSize;
+    let deg = 0;
+    for (let d = 0; d < 4; d++) {
+      const nr = cr + DIR_DR[d];
+      const nc = cc + DIR_DC[d];
+      if (
+        nr >= 0 &&
+        nr < gridSize &&
+        nc >= 0 &&
+        nc < gridSize &&
+        mask[nr * gridSize + nc] === 1
+      ) {
+        deg += 1;
+      }
+    }
+    if (deg === 0) mask[i] = 0;
+  }
+
+  let playableCells = 0;
+  for (let i = 0; i < totalCells; i++) {
+    if (mask[i] === 1) playableCells += 1;
+  }
+
+  if (playableCells < 12) {
+    mask.fill(1);
+    return { mask, playableCells: totalCells };
+  }
+
+  return { mask, playableCells };
+}
+
 function getTierProgress(level: number): { tier: number; tierProgress: number } {
   const safeLevel = Math.max(1, Math.floor(level));
   const bounds: Array<[number, number]> = [
@@ -255,6 +788,7 @@ export function getShapeRulesForLevel(level: number): ShapeRules {
 
 interface LevelProgressionTargets {
   gridSize: number;
+  playableCells: number;
   tier: number;
   tierProgress: number;
   complexityFactor: number;
@@ -264,30 +798,31 @@ interface LevelProgressionTargets {
   maxOneCell: number;
 }
 
-function getLevelTargets(level: number): LevelProgressionTargets {
+function getLevelTargets(
+  level: number,
+  gridSize: number,
+  playableCells: number
+): LevelProgressionTargets {
   const safeLevel = Math.max(1, Math.floor(level));
-  const gridSize = getGridSizeForLevel(safeLevel);
   const { tier, tierProgress } = getTierProgress(safeLevel);
   const complexityFactor = Math.min(1, (safeLevel - 1) / 220);
 
-  const totalCells = gridSize * gridSize;
-
-  // High-density wall-to-wall labyrinth occupancy: ~90% on Lv 1 climbing cleanly to ~95%-96.5%
+  // High-density silhouette-filling labyrinth occupancy: ~90% on Lv 1 climbing cleanly to ~95%-96.5%
   const baseFill =
     safeLevel === 1
       ? 0.9
       : safeLevel === 2
-        ? 0.93
-        : Math.min(0.965, 0.935 + tierProgress * 0.02 + Math.min(0.014, tier * 0.0012));
-  const targetOccupied = Math.min(totalCells, Math.round(totalCells * baseFill));
+        ? 0.92
+        : Math.min(0.965, 0.93 + tierProgress * 0.02 + Math.min(0.015, tier * 0.0012));
+  const targetOccupied = Math.min(playableCells, Math.round(playableCells * baseFill));
 
-  // Balanced average length (~3.4–3.75) to sustain both 100–275+ arrow boards AND rich 5–15 cell multi-bend snakes
+  // Balanced average length (~3.4–3.8) to sustain rich arrow density across both square & shaped silhouettes
   const avgArrowLen =
     safeLevel === 1
       ? 3.35
       : Math.min(3.82, 3.45 + tierProgress * 0.14 + complexityFactor * 0.22);
   const targetArrows = Math.max(
-    9,
+    6,
     Math.round(targetOccupied / avgArrowLen)
   );
 
@@ -295,11 +830,12 @@ function getLevelTargets(level: number): LevelProgressionTargets {
   const idealInitFree =
     safeLevel <= 2 ? 3 : Math.max(2, Math.floor(gridSize * 0.34));
 
-  // Keep 1-cell blockers minimal just to seal rare isolated pockets on giant grids
+  // Keep 1-cell blockers minimal just to seal rare isolated pockets on large/curved masks
   const maxOneCell = gridSize <= 8 ? 0 : Math.min(6, Math.floor(gridSize / 5));
 
   return {
     gridSize,
+    playableCells,
     tier,
     tierProgress,
     complexityFactor,
@@ -533,16 +1069,15 @@ function pickArchetypeAndLength(
   shortCount: number,
   rand: () => number
 ): { archetype: ArrowArchetype; desiredLen: number } {
-  const { gridSize, targetOccupied, targetArrows, complexityFactor } = targets;
-  const totalCells = gridSize * gridSize;
-  const cellsLeft = Math.max(1, totalCells - occupiedCount);
+  const { gridSize, playableCells, targetOccupied, targetArrows, complexityFactor } = targets;
+  const cellsLeft = Math.max(1, playableCells - occupiedCount);
   const targetCellsLeft = Math.max(2, targetOccupied - occupiedCount);
   const arrowsRemaining = Math.max(1, targetArrows - placedCount);
   const avgNeeded = targetCellsLeft / arrowsRemaining;
 
   const maxLongLen = Math.min(16, Math.max(6, Math.floor(gridSize * 0.72) + 2));
   const maxLongTarget = Math.max(3, Math.floor(targetArrows * 0.48));
-  const fillRatioNow = occupiedCount / totalCells;
+  const fillRatioNow = occupiedCount / playableCells;
 
   const pickComplexLong = (): { archetype: ArrowArchetype; desiredLen: number } => {
     const r = rand();
@@ -618,9 +1153,10 @@ function buildBoardAttempt(
   level: number,
   targets: LevelProgressionTargets,
   rules: ShapeRules,
+  mask: Uint8Array,
   rand: () => number
 ): AttemptMetrics {
-  const { gridSize, targetOccupied, complexityFactor, maxOneCell } = targets;
+  const { gridSize, playableCells, targetOccupied, complexityFactor, maxOneCell } = targets;
   const totalCells = gridSize * gridSize;
 
   // Flat typed-array grid representation (zero string allocations inside inner search)
@@ -716,7 +1252,7 @@ function buildBoardAttempt(
     maxBlockerOrder: number,
     minBlockedRayOrder: number
   ): boolean => {
-    // Safety invariant check: M < m prevents 100% of dependency cycles
+    // Safety invariant check: M < m prevents 100% of dependency cycles across arbitrary concave masks
     let M = maxBlockerOrder;
     let m = minBlockedRayOrder;
     if (m - M < 1e-4) {
@@ -806,12 +1342,12 @@ function buildBoardAttempt(
     score: number;
   }
 
-  // Phase 1: High-speed ranked labyrinth routing
+  // Phase 1: High-speed ranked labyrinth routing strictly inside shape `mask`
   while (occupiedCount < targetOccupied && guard < maxGuards) {
     guard += 1;
     refreshUnblockedHotspots();
 
-    const fillRatioNow = occupiedCount / totalCells;
+    const fillRatioNow = occupiedCount / playableCells;
     const { archetype, desiredLen } = pickArchetypeAndLength(
       targets,
       rules,
@@ -826,10 +1362,10 @@ function buildBoardAttempt(
     const candidates: HeadCandidate[] = [];
     const allowBlockedPoints = fillRatioNow >= 0.4;
 
-    // Collect empty cells and sample up to sampleLimit on huge grids for fast O(N) performance
+    // Collect empty active shape cells and sample up to sampleLimit on huge grids
     const emptyNow: number[] = [];
     for (let i = 0; i < totalCells; i++) {
-      if (occ[i] === -1) emptyNow.push(i);
+      if (mask[i] === 1 && occ[i] === -1) emptyNow.push(i);
     }
     const sampleLimit = gridSize <= 14 ? emptyNow.length : gridSize <= 22 ? 120 : 100;
     const scanCount = Math.min(emptyNow.length, sampleLimit);
@@ -859,6 +1395,7 @@ function buildBoardAttempt(
         let rayLen = 0;
         let blockerCount = 0;
 
+        // Ray MUST traverse full board (including masked-out gaps) to catch cross-lobe blockers
         while (rr >= 0 && rr < gridSize && cc >= 0 && cc < gridSize) {
           const o = occ[rr * gridSize + cc];
           if (o !== -1) {
@@ -880,7 +1417,11 @@ function buildBoardAttempt(
         let hotspotPre = 0;
         if (pr >= 0 && pr < gridSize && pc >= 0 && pc < gridSize) {
           const preIdx = pr * gridSize + pc;
-          if (occ[preIdx] === -1 && minRayOrder[preIdx] > maxBlockerOrder + 1e-4) {
+          if (
+            mask[preIdx] === 1 &&
+            occ[preIdx] === -1 &&
+            minRayOrder[preIdx] > maxBlockerOrder + 1e-4
+          ) {
             canExtend = true;
             hotspotPre = unblockedHotspot[preIdx];
           }
@@ -974,7 +1515,7 @@ function buildBoardAttempt(
         if (nr < 0 || nr >= gridSize || nc < 0 || nc >= gridSize) continue;
 
         const nIdx = nr * gridSize + nc;
-        if (occ[nIdx] !== -1 || localUsed.has(nIdx)) continue;
+        if (mask[nIdx] !== 1 || occ[nIdx] !== -1 || localUsed.has(nIdx)) continue;
 
         // O(1) check: never step onto own exit ray
         if (
@@ -1006,7 +1547,7 @@ function buildBoardAttempt(
           if (!rules.allowUTurns && isUTurn) continue;
         }
 
-        // Hug adjacent occupied cells and walls tightly + lookahead 1 step so long coils/zigzags don't dead-end early
+        // Hug adjacent occupied cells and silhouette boundaries tightly so curved edges read crisply
         let adjOccupied = 0;
         let onwardOpen = 0;
         for (let ad = 0; ad < 4; ad++) {
@@ -1016,7 +1557,9 @@ function buildBoardAttempt(
             adjOccupied += 0.65;
           } else {
             const aIdx = ar * gridSize + ac;
-            if (occ[aIdx] !== -1 || localUsed.has(aIdx)) {
+            if (mask[aIdx] === 0) {
+              adjOccupied += 0.65;
+            } else if (occ[aIdx] !== -1 || localUsed.has(aIdx)) {
               adjOccupied += 1;
             } else if (minRayOrder[aIdx] > M + 1e-4) {
               onwardOpen += 1;
@@ -1116,11 +1659,11 @@ function buildBoardAttempt(
     commitArrow(cells, start.dIdx, M, m);
   }
 
-  // Phase 2: Deterministic Pocket-Filler Pass (packs remaining 2-cell corridors up to 94-97%!)
+  // Phase 2: Deterministic Pocket-Filler Pass (packs remaining 2-cell corridors inside shape up to 94-97%)
   if (occupiedCount < targetOccupied) {
     const emptyIndices: number[] = [];
     for (let i = 0; i < totalCells; i++) {
-      if (occ[i] === -1) emptyIndices.push(i);
+      if (mask[i] === 1 && occ[i] === -1) emptyIndices.push(i);
     }
     // Deterministic shuffle
     for (let i = emptyIndices.length - 1; i > 0; i--) {
@@ -1151,7 +1694,7 @@ function buildBoardAttempt(
         const pc = hc - dc;
         if (pr < 0 || pr >= gridSize || pc < 0 || pc >= gridSize) continue;
         const prIdx = pr * gridSize + pc;
-        if (occ[prIdx] !== -1) continue;
+        if (mask[prIdx] !== 1 || occ[prIdx] !== -1) continue;
 
         let rr = hr + dr;
         let cc = hc + dc;
@@ -1268,18 +1811,39 @@ function scoreAttempt(
 }
 
 /**
- * Generates a deterministic, progressive, guaranteed-solvable infinite-level puzzle seeded strictly by `level`.
- * - Lv 1–100: Scales rapidly from 6x6 (~11 arrows) through 18x18 (100+ arrows) to 24x24 (~175 arrows).
- * - Lv 101+: Expands at 40-level intervals (26x26 -> 28x28 -> 30x30 -> 32x32 cap at Lv 221+, ~310-340+ arrows).
+ * Generates a deterministic, progressive, shaped, guaranteed-solvable infinite-level puzzle seeded strictly by `level`.
+ * - Features classic geometric shapes (square, horizontal/vertical rectangles, diamond, triangle, circle, hexagon, cross),
+ *   fruit/nature silhouettes (leaf, apple, pear, strawberry, cherry, pineapple, heart), and procedural random shapes.
+ * - Shapes recur naturally at organic ~8–25 level intervals without back-to-back repeats.
  */
 export function generateLevel(level: number): GeneratedLevel {
   const safeLevel = Math.max(1, Math.floor(level));
-  const targets = getLevelTargets(safeLevel);
+  const shape = getShapeForLevel(safeLevel);
+  let gridSize = getGridSizeForLevel(safeLevel);
+  let { mask, playableCells } = buildShapeMask(safeLevel, shape, gridSize);
+
+  // Give sparse/curvy silhouettes (+2 grid steps, capped at 32) so stems & curves stay sharp and arrow counts stay rich
+  if (
+    shape !== 'square' &&
+    gridSize >= 8 &&
+    playableCells / (gridSize * gridSize) < 0.64 &&
+    gridSize < MAX_GRID_SIZE
+  ) {
+    const bumpedGridSize = Math.min(MAX_GRID_SIZE, gridSize + 2);
+    const bumped = buildShapeMask(safeLevel, shape, bumpedGridSize);
+    if (bumped.playableCells > playableCells) {
+      gridSize = bumpedGridSize;
+      mask = bumped.mask;
+      playableCells = bumped.playableCells;
+    }
+  }
+
+  const targets = getLevelTargets(safeLevel, gridSize, playableCells);
   const difficulty = getLevelDifficulty(safeLevel);
   const rules = getShapeRulesForLevel(safeLevel);
 
   const baseSeed = (safeLevel * 0x9e3779b1 + 0x85ebca6b) >>> 0;
-  let best = buildBoardAttempt(safeLevel, targets, rules, mulberry32(baseSeed));
+  let best = buildBoardAttempt(safeLevel, targets, rules, mask, mulberry32(baseSeed));
   let bestScore = scoreAttempt(best, targets);
 
   const attemptCount =
@@ -1295,6 +1859,7 @@ export function generateLevel(level: number): GeneratedLevel {
       safeLevel,
       targets,
       rules,
+      mask,
       mulberry32((baseSeed + attempt * 7919) >>> 0)
     );
     const candidateScore = scoreAttempt(candidate, targets);
@@ -1308,6 +1873,7 @@ export function generateLevel(level: number): GeneratedLevel {
     level: safeLevel,
     gridSize: targets.gridSize,
     difficulty,
+    shape,
     arrows: best.arrows,
   };
 }

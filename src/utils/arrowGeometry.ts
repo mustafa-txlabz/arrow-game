@@ -21,6 +21,25 @@ export interface ArrowPolylineGeometry {
   restHead: { x: number; y: number; angle: number };
 }
 
+export function buildHeadPathString(
+  hx: number,
+  hy: number,
+  rad: number,
+  tipScale: number
+): string {
+  const cos = Math.cos(rad) * tipScale;
+  const sin = Math.sin(rad) * tipScale;
+  const p0x = (hx + 6 * cos).toFixed(2);
+  const p0y = (hy + 6 * sin).toFixed(2);
+  const p1x = (hx - 5.5 * cos + 5.8 * sin).toFixed(2);
+  const p1y = (hy - 5.5 * sin - 5.8 * cos).toFixed(2);
+  const p2x = (hx - 3.5 * cos).toFixed(2);
+  const p2y = (hy - 3.5 * sin).toFixed(2);
+  const p3x = (hx - 5.5 * cos - 5.8 * sin).toFixed(2);
+  const p3y = (hy - 5.5 * sin + 5.8 * cos).toFixed(2);
+  return `M ${p0x} ${p0y} L ${p1x} ${p1y} L ${p2x} ${p2y} L ${p3x} ${p3y} Z`;
+}
+
 export function buildGridDotsPath(gridSize: number, cellStep: number): string {
   const parts: string[] = [];
   for (let r = 0; r < gridSize; r++) {

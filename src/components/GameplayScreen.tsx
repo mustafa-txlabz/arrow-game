@@ -72,7 +72,6 @@ export function GameplayScreen({
   const [heartsShakeKey, setHeartsShakeKey] = useState<number>(0);
   const [statusModal, setStatusModal] = useState<'none' | 'cleared' | 'failed'>('none');
   const [isZoomed, setIsZoomed] = useState<boolean>(false);
-  const [bonusHintClaimed, setBonusHintClaimed] = useState<boolean>(false);
 
   const timersRef = useRef<number[]>([]);
   const livesRef = useRef<number>(MAX_LIVES);
@@ -293,7 +292,6 @@ export function GameplayScreen({
     setImpactFlash(null);
     setCelebrating(false);
     setHeartsShakeKey(0);
-    setBonusHintClaimed(false);
     setStatusModal('none');
     resetZoomTransform(false);
     return clearScheduledTimeouts;
@@ -358,7 +356,6 @@ export function GameplayScreen({
     setHintTargetId(null);
     setImpactFlash(null);
     setCelebrating(false);
-    setBonusHintClaimed(false);
     setStatusModal('none');
     resetZoomTransform(false);
   };
@@ -902,13 +899,7 @@ export function GameplayScreen({
         totalArrows={generated.arrows.length}
         gridSize={generated.gridSize}
         difficulty={generated.difficulty}
-        bonusClaimed={bonusHintClaimed}
-        onWatchBonusAd={() => {
-          onRequestAd('rewarded_victory_bonus', () => {
-            setBonusHintClaimed(true);
-            onGrantHint(1);
-          });
-        }}
+        solvedArrows={generated.arrows}
         onNextLevel={() => {
           feedback.playTap();
           if (level >= 3 && level % 2 === 1) {

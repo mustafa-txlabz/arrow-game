@@ -1,15 +1,12 @@
+import { useMemo } from 'react';
 import { motion } from 'motion/react';
+import type { ArrowTile, Difficulty } from '../types/game';
 import {
-  ArrowRight,
-  Check,
-  Heart,
-  Home,
-  Navigation2,
-  Star,
-  Trophy,
-  Video,
-} from 'lucide-react';
-import type { Difficulty } from '../types/game';
+  BOARD_PAD,
+  BOARD_VIEWBOX,
+  buildArrowGeometry,
+  buildHeadPathString,
+} from '../utils/arrowGeometry';
 
 interface LevelCompleteModalProps {
   visible: boolean;
@@ -18,196 +15,177 @@ interface LevelCompleteModalProps {
   totalArrows: number;
   gridSize: number;
   difficulty: Difficulty;
-  bonusClaimed?: boolean;
-  onWatchBonusAd?: () => void;
+  solvedArrows: ArrowTile[];
   onNextLevel: () => void;
   onBackHome: () => void;
 }
 
+const BACKDROP_CONFETTI = [
+  { x: '11%', y: '10%', w: 12, h: 6, r: '-24deg', color: '#FDE047' },
+  { x: '26%', y: '6%', w: 10, h: 6, r: '32deg', color: '#F472B6' },
+  { x: '70%', y: '7%', w: 12, h: 6, r: '-40deg', color: '#86EFAC' },
+  { x: '88%', y: '13%', w: 11, h: 6, r: '18deg', color: '#A5F3FC' },
+  { x: '8%', y: '23%', w: 10, h: 5, r: '48deg', color: '#C4B5FD' },
+  { x: '91%', y: '26%', w: 12, h: 6, r: '-15deg', color: '#F472B6' },
+  { x: '14%', y: '34%', w: 11, h: 5, r: '-32deg', color: '#67E8F9' },
+  { x: '84%', y: '36%', w: 12, h: 6, r: '26deg', color: '#FDE047' },
+  { x: '10%', y: '72%', w: 11, h: 6, r: '22deg', color: '#86EFAC' },
+  { x: '87%', y: '70%', w: 12, h: 6, r: '-28deg', color: '#F9A8D4' },
+  { x: '20%', y: '86%', w: 10, h: 5, r: '-18deg', color: '#FDE047' },
+  { x: '80%', y: '88%', w: 11, h: 6, r: '36deg', color: '#67E8F9' },
+];
+
 /**
- * Full-screen studio Victory Celebration overlay for Web & Capacitor:
- * - Soft ambient glow backdrop matching HomeScreen aesthetic
- * - Pulsing emerald victory trophy emblem + staggered 3-star rating based on lives left
- * - Minimalist 3-stat run summary (Arrows, Lives, Board Tier)
- * - Primary gradient Next Level CTA + distinct neutral Home secondary CTA
+ * Full-screen Blue Sunburst Victory Screen matching classic Arrow Escape:
+ * - Radiant blue sunburst backdrop with festive confetti
+ * - Clean bold "Level Completed!" heading (no tagline clutter)
+ * - White rounded square card displaying the exact solved puzzle vector silhouette
+ * - White pill "New Game" primary CTA + "Main" secondary action
  */
 export function LevelCompleteModal({
   visible,
-  level,
-  lives,
-  totalArrows,
   gridSize,
-  difficulty,
-  bonusClaimed = false,
-  onWatchBonusAd,
+  solvedArrows,
   onNextLevel,
   onBackHome,
 }: LevelCompleteModalProps) {
-  if (!visible) return null;
+  const puzzlePaths = useMemo(() => {
+    if (!visible || solvedArrows.length === 0) {
+      return { stemD: '', headD: '', strokeWidth: 3.5, headStrokeWidth: 1 };
+    }
+    const cellStep = (BOARD_VIEWBOX - BOARD_PAD * 2) / Math.max(1, gridSize);
+    const strokeWidth = Math.min(5.2, Math.max(1.85, cellStep * 0.155));
+    const arrowTipScale = Math.min(1.24, Math.max(0.36, cellStep / 30));
+    const headStrokeWidth = Math.max(0.55, 1.15 * arrowTipScale);
 
-  const headline =
-    lives >= 3 ? 'PERFECT CLEAR!' : lives === 2 ? 'GREAT JOB!' : 'LEVEL CLEARED!';
+    const stems: string[] = [];
+    const heads: string[] = [];
+
+    for (let i = 0; i < solvedArrows.length; i++) {
+      const a = solvedArrows[i];
+      const geom = buildArrowGeometry(a.cells, a.dir, cellStep);
+      stems.push(geom.restD);
+      heads.push(
+        buildHeadPathString(
+          geom.restHead.x,
+          geom.restHead.y,
+          (geom.restHead.angle * Math.PI) / 180,
+          arrowTipScale
+        )
+      );
+    }
+
+    return {
+      stemD: stems.join(' '),
+      headD: heads.join(' '),
+      strokeWidth,
+      headStrokeWidth,
+    };
+  }, [visible, gridSize, solvedArrows]);
+
+  if (!visible) return null;
 
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.22 }}
-      className="safe-top safe-bottom absolute inset-0 z-30 flex items-center justify-center overflow-hidden bg-[#F5F8FC]/96 px-6 backdrop-blur-sm"
+      className="safe-top safe-bottom absolute inset-0 z-30 flex flex-col items-center justify-center overflow-hidden px-6"
+      style={{
+        background:
+          'radial-gradient(circle at 50% 48%, #3EB9FF 0%, #0A84FF 52%, #0066E0 100%)',
+      }}
     >
-      {/* Soft ambient background glows */}
+      {/* Crisp Radial Sunburst Rays */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 h-80 w-80 -translate-x-1/2 rounded-full bg-emerald-200/45 blur-3xl"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'repeating-conic-gradient(from -7.5deg at 50% 48%, rgba(255,255,255,0.12) 0deg 14deg, transparent 14deg 28deg)',
+        }}
       />
+
+      {/* Soft center glow behind puzzle card */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-16 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-sky-200/45 blur-3xl"
+        className="pointer-events-none absolute top-1/2 left-1/2 h-[320px] w-[320px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-200/25 blur-2xl"
       />
+
+      {/* Festive Confetti Accents */}
+      {BACKDROP_CONFETTI.map((c, idx) => (
+        <span
+          key={idx}
+          aria-hidden="true"
+          className="pointer-events-none absolute rounded-[2px] opacity-90"
+          style={{
+            left: c.x,
+            top: c.y,
+            width: c.w,
+            height: c.h,
+            backgroundColor: c.color,
+            transform: `rotate(${c.r})`,
+          }}
+        />
+      ))}
 
       <motion.div
-        initial={{ scale: 0.88, opacity: 0, y: 12 }}
+        initial={{ scale: 0.9, opacity: 0, y: 12 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
-        transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-        className="relative z-10 flex w-full max-w-[340px] flex-col items-center text-center"
+        transition={{ type: 'spring', stiffness: 260, damping: 21 }}
+        className="relative z-10 flex w-full max-w-[310px] flex-col items-center text-center"
       >
-        {/* Pulsing Victory Emblem */}
-        <div className="relative flex h-28 w-28 items-center justify-center">
-          <motion.div
-            animate={{ scale: [1, 1.09, 1] }}
-            transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute h-28 w-28 rounded-full bg-emerald-500/14"
-          />
-          <div className="absolute h-[92px] w-[92px] rounded-full bg-emerald-500/22" />
-          <div className="relative flex h-[76px] w-[76px] items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 via-emerald-500 to-emerald-600 shadow-[0_12px_28px_-4px_rgba(16,185,129,0.45)]">
-            <Trophy className="h-9 w-9 text-white stroke-[2.2]" />
-          </div>
-        </div>
-
-        {/* Staggered 3-Star Rating */}
-        <div className="mt-3.5 flex items-end justify-center gap-3">
-          {[0, 1, 2].map((idx) => {
-            const earned = idx < lives;
-            return (
-              <motion.div
-                key={idx}
-                initial={{ scale: 0.2, opacity: 0 }}
-                animate={{ scale: idx === 1 ? 1.12 : 1, opacity: 1 }}
-                transition={{
-                  delay: 0.1 + idx * 0.12,
-                  type: 'spring',
-                  stiffness: 340,
-                  damping: 16,
-                }}
-                className={idx === 1 ? 'mb-2' : ''}
-              >
-                <Star
-                  className={`${idx === 1 ? 'h-9 w-9' : 'h-7 w-7'} ${
-                    earned
-                      ? 'fill-amber-400 text-amber-500 drop-shadow-xs'
-                      : 'fill-slate-200 text-slate-300'
-                  }`}
-                />
-              </motion.div>
-            );
-          })}
-        </div>
-
-        {/* Level Eyebrow & Victory Headline */}
-        <div className="mt-4 rounded-full border border-sky-200 bg-sky-100 px-3.5 py-1 text-[11px] font-extrabold tracking-[0.14em] text-sky-700">
-          LEVEL {level}
-        </div>
-        <h2 className="font-display mt-2.5 text-[28px] font-extrabold tracking-tight text-slate-900">
-          {headline}
+        <h2 className="font-display text-[32px] font-extrabold tracking-tight text-white drop-shadow-[0_3px_10px_rgba(0,45,120,0.28)]">
+          Level Completed!
         </h2>
-        <p className="mt-1 text-[13px] font-medium text-slate-500">
-          All {totalArrows} arrows escaped smoothly
-        </p>
 
-        {/* Minimalist Run Summary Card */}
-        <div className="mt-5 flex w-full items-center rounded-[20px] border border-slate-200/95 bg-white px-2.5 py-4 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.08)]">
-          <div className="flex flex-1 flex-col items-center gap-1">
-            <div className="flex items-center gap-1.5">
-              <Navigation2 className="h-3.5 w-3.5 rotate-45 fill-[#2589FF] text-[#2589FF]" />
-              <span className="font-mono-tabular text-[17px] font-extrabold text-slate-900">
-                {totalArrows}
-              </span>
-            </div>
-            <span className="text-[10px] font-bold tracking-widest text-slate-400">
-              ARROWS
-            </span>
-          </div>
-
-          <div className="h-7 w-px bg-slate-200" />
-
-          <div className="flex flex-1 flex-col items-center gap-1">
-            <div className="flex items-center gap-1.5">
-              <Heart className="h-3.5 w-3.5 fill-[#EF4444] text-[#EF4444]" />
-              <span className="font-mono-tabular text-[17px] font-extrabold text-slate-900">
-                {lives}/3
-              </span>
-            </div>
-            <span className="text-[10px] font-bold tracking-widest text-slate-400">
-              LIVES
-            </span>
-          </div>
-
-          <div className="h-7 w-px bg-slate-200" />
-
-          <div className="flex flex-1 flex-col items-center gap-1">
-            <span className="font-mono-tabular text-[17px] font-extrabold text-slate-900">
-              {gridSize}×{gridSize}
-            </span>
-            <span className="text-[10px] font-bold tracking-widest text-slate-400">
-              {difficulty.toUpperCase()}
-            </span>
-          </div>
+        {/* Exact Solved Puzzle Snapshot Card */}
+        <div className="mt-6 flex aspect-square w-[248px] items-center justify-center rounded-[26px] bg-white p-4 shadow-[0_20px_44px_-10px_rgba(0,38,110,0.36)]">
+          <svg
+            viewBox={`0 0 ${BOARD_VIEWBOX} ${BOARD_VIEWBOX}`}
+            className="h-full w-full"
+            role="img"
+            aria-label="Solved puzzle preview"
+          >
+            {puzzlePaths.stemD && (
+              <path
+                d={puzzlePaths.stemD}
+                fill="none"
+                stroke="#0F172A"
+                strokeWidth={puzzlePaths.strokeWidth}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+            {puzzlePaths.headD && (
+              <path
+                d={puzzlePaths.headD}
+                fill="#0F172A"
+                stroke="#0F172A"
+                strokeWidth={puzzlePaths.headStrokeWidth}
+                strokeLinejoin="round"
+              />
+            )}
+          </svg>
         </div>
 
-        {/* Action CTAs */}
-        <div className="mt-6 flex w-full flex-col gap-3">
-          {onWatchBonusAd && (
-            <button
-              type="button"
-              disabled={bonusClaimed}
-              onClick={onWatchBonusAd}
-              className={`flex h-11 w-full items-center justify-center gap-2 rounded-[15px] border-[1.5px] text-[13px] font-bold transition-transform ${
-                bonusClaimed
-                  ? 'border-slate-200 bg-slate-100 text-emerald-600'
-                  : 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 active:scale-96'
-              }`}
-            >
-              {bonusClaimed ? (
-                <Check className="h-4 w-4 stroke-[2.5]" />
-              ) : (
-                <Video className="h-4 w-4 stroke-[2.3]" />
-              )}
-              <span>
-                {bonusClaimed
-                  ? '+1 Bonus Hint Claimed'
-                  : 'Watch Ad · +1 Bonus Hint'}
-              </span>
-            </button>
-          )}
+        {/* Primary White Pill "New Game" CTA */}
+        <button
+          type="button"
+          onClick={onNextLevel}
+          className="mt-9 flex h-14 w-full items-center justify-center rounded-full bg-white px-6 text-[18px] font-extrabold tracking-tight text-[#0A84FF] shadow-[0_12px_28px_-6px_rgba(0,42,120,0.34)] transition-transform active:scale-96"
+        >
+          New Game
+        </button>
 
-          <button
-            type="button"
-            onClick={onNextLevel}
-            className="flex h-14 w-full items-center justify-center gap-2.5 rounded-[18px] bg-gradient-to-r from-[#2589FF] via-[#0EA5E9] to-[#2563EB] px-5 text-[15px] font-extrabold tracking-wide text-white shadow-[0_10px_24px_-4px_rgba(37,137,255,0.4)] transition-transform active:scale-96"
-          >
-            <span>NEXT LEVEL · LV {level + 1}</span>
-            <ArrowRight className="h-[19px] w-[19px] stroke-[2.5]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onBackHome}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl border-[1.5px] border-slate-300 bg-white text-[13px] font-bold text-slate-700 transition-colors hover:bg-slate-50 active:scale-96"
-          >
-            <Home className="h-4 w-4 stroke-[2.2]" />
-            <span>Back to Home</span>
-          </button>
-        </div>
+        {/* Secondary "Main" Text Action */}
+        <button
+          type="button"
+          onClick={onBackHome}
+          className="mt-3.5 flex h-10 items-center justify-center px-6 text-[17px] font-bold text-white/95 transition-opacity hover:text-white active:opacity-75"
+        >
+          Main
+        </button>
       </motion.div>
     </motion.div>
   );

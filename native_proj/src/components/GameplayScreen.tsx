@@ -211,7 +211,6 @@ export function GameplayScreen({
   const [confettiKey, setConfettiKey] = useState<number>(0);
   const [statusModal, setStatusModal] = useState<'none' | 'cleared' | 'failed'>('none');
   const [isZoomed, setIsZoomed] = useState<boolean>(false);
-  const [bonusHintClaimed, setBonusHintClaimed] = useState<boolean>(false);
 
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const livesRef = useRef<number>(MAX_LIVES);
@@ -339,7 +338,6 @@ export function GameplayScreen({
     setHintTargetId(null);
     setImpactFlash(null);
     setCelebrating(false);
-    setBonusHintClaimed(false);
     setStatusModal('none');
     resetZoomTransform(false);
     feedback.unlock();
@@ -427,7 +425,6 @@ export function GameplayScreen({
     setHintTargetId(null);
     setImpactFlash(null);
     setCelebrating(false);
-    setBonusHintClaimed(false);
     setStatusModal('none');
     resetZoomTransform(false);
   };
@@ -1217,14 +1214,8 @@ export function GameplayScreen({
         totalArrows={generated.arrows.length}
         gridSize={generated.gridSize}
         difficulty={generated.difficulty}
+        solvedArrows={generated.arrows}
         confettiKey={confettiKey}
-        bonusClaimed={bonusHintClaimed}
-        onWatchBonusAd={() => {
-          onRequestAd('rewarded_victory_bonus', () => {
-            setBonusHintClaimed(true);
-            onGrantHint(1);
-          });
-        }}
         onNextLevel={() => {
           feedback.playTap();
           if (level >= 3 && level % 2 === 1) {
