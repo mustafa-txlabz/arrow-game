@@ -219,8 +219,12 @@ export function GameplayScreen({
 
   const occGridRef = useRef<Uint8Array>(new Uint8Array(0));
   const cellOwnerRef = useRef<Int32Array>(new Int32Array(0));
+  const arrowsRef = useRef<ArrowTile[]>(generated.arrows);
+  arrowsRef.current = arrows;
   const arrowsByIdRef = useRef<Map<string, ArrowTile>>(new Map());
   const escapingIdsRef = useRef<Set<string>>(new Set());
+  const isAutoEscapingRef = useRef<boolean>(false);
+  const autoEscapeSeqRef = useRef<number>(0);
   const suppressTapUntilRef = useRef<number>(0);
 
   const heartsShakeX = useSharedValue(0);
@@ -321,6 +325,7 @@ export function GameplayScreen({
   };
 
   const clearScheduledTimeouts = () => {
+    autoEscapeSeqRef.current += 1;
     for (const id of timersRef.current) {
       clearTimeout(id);
     }
@@ -332,6 +337,8 @@ export function GameplayScreen({
     occGridRef.current = buildOccupancyGrid(generated.arrows, generated.gridSize);
     cellOwnerRef.current = new Int32Array(levelData.initialCellOwner);
     escapingIdsRef.current.clear();
+    isAutoEscapingRef.current = false;
+    arrowsRef.current = generated.arrows;
     setArrows(generated.arrows);
     setLives(MAX_LIVES);
     livesRef.current = MAX_LIVES;
@@ -419,6 +426,8 @@ export function GameplayScreen({
     occGridRef.current = buildOccupancyGrid(generated.arrows, generated.gridSize);
     cellOwnerRef.current = new Int32Array(levelData.initialCellOwner);
     escapingIdsRef.current.clear();
+    isAutoEscapingRef.current = false;
+    arrowsRef.current = generated.arrows;
     setArrows(generated.arrows);
     setLives(MAX_LIVES);
     livesRef.current = MAX_LIVES;
@@ -431,6 +440,7 @@ export function GameplayScreen({
 
   const handleReviveWithFullHearts = useCallback(() => {
     clearScheduledTimeouts();
+    isAutoEscapingRef.current = false;
     livesRef.current = MAX_LIVES;
     setLives(MAX_LIVES);
     setImpactFlash(null);
@@ -469,9 +479,246 @@ export function GameplayScreen({
     [triggerBoardCelebrateShake]
   );
 
-  const handleBlockedComplete = useCallback((id: string) => {
-    setArrows((prev) =>
-      prev.map((a) =>
+  const findClearBlockedArrows = useCallback((gridSize: number): ArrowTile[] => {
+    const live = arrowsRef.current;
+    const occ = occGridRef.current;
+    const clearBlocked: ArrowTile[] = [];
+    for (let i = 0; i < live.length; i++) {
+      const a = live[i];
+      if (!a.isBlocked || a.state !== 'idle' || escapingIdsRef.current.has(a.id)) {
+        continue;
+      }
+      if (traceArrowPathFast(occ, a, gridSize).clear) {
+        clearBlocked.push(a);
+      }
+    }
+    return clearBlocked;
+  }, []);
+
+  const clampCameraWorklet = useCallback(
+    (nextZoom: number, nextTx: number, nextTy: number) => {
+      'worklet';
+      const w = viewportW.value;
+      const h = viewportH.value;
+      const uH = usableHVal.value;
+      const ox = baseOx.value;
+      const oy = baseOy.value;
+      const bScale = baseScale.value;
+
+      const z = Math.min(maxZoomScale, Math.max(MIN_ZOOM_SCALE, nextZoom));
+      if (z <= 1.0005) {
+        return { z: 1, x: ox, y: oy };
+      }
+
+      const t = Math.min(1, (z - 1) / 0.25);
+      const scaledBoard = BOARD_VIEWBOX * bScale * z;
+      const freeMinTx = Math.min(ox, w * 0.36 - scaledBoard);
+      const freeMaxTx = Math.max(ox, w * 0.64);
+      const freeMinTy = Math.min(oy, uH * 0.36 - scaledBoard);
+      const freeMaxTy = Math.max(oy, h * 0.66);
+
+      const minTx = ox + (freeMinTx - ox) * t;
+      const maxTx = ox + (freeMaxTx - ox) * t;
+      const minTy = oy + (freeMinTy - oy) * t;
+      const maxTy = oy + (freeMaxTy - oy) * t;
+
+      return {
+        z,
+        x: Math.max(minTx, Math.min(maxTx, nextTx)),
+        y: Math.max(minTy, Math.min(maxTy, nextTy)),
+      };
+    },
+    [baseOx, baseOy, baseScale, maxZoomScale, usableHVal, viewportH, viewportW]
+  );
+
+  const focusArrowInView = useCallback(
+    (wave: ArrowTile[]): boolean => {
+      const currZoom = zoom.value;
+      if (currZoom <= 1.08 || wave.length === 0) return false;
+
+      const w = viewportW.value;
+      const uH = usableHVal.value;
+      const bScale = baseScale.value;
+      const curTx = tx.value;
+      const curTy = ty.value;
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      for (let i = 0; i < wave.length; i++) {
+        const a = wave[i];
+        for (let j = 0; j < a.cells.length; j++) {
+          const c = cellCenter(a.cells[j], cellStep);
+          if (c.x < minX) minX = c.x;
+          if (c.x > maxX) maxX = c.x;
+          if (c.y < minY) minY = c.y;
+          if (c.y > maxY) maxY = c.y;
+        }
+      }
+
+      const curTotalS = bScale * currZoom;
+      const sMinX = curTx + minX * curTotalS;
+      const sMaxX = curTx + maxX * curTotalS;
+      const sMinY = curTy + minY * curTotalS;
+      const sMaxY = curTy + maxY * curTotalS;
+
+      const pad = 52;
+      const fullyVisible =
+        sMinX >= pad &&
+        sMaxX <= w - pad &&
+        sMinY >= pad &&
+        sMaxY <= uH - pad;
+
+      if (fullyVisible && currZoom <= 3.0) {
+        return false;
+      }
+
+      const ease = { duration: 320, easing: Easing.out(Easing.cubic) };
+      const boxW = (maxX - minX) * curTotalS;
+      const boxH = (maxY - minY) * curTotalS;
+
+      if (wave.length > 1 && (boxW > w * 0.72 || boxH > uH * 0.72)) {
+        const ox = baseOx.value;
+        const oy = baseOy.value;
+        zoom.value = withTiming(1, ease);
+        tx.value = withTiming(ox, ease);
+        ty.value = withTiming(oy, ease);
+        savedZoom.value = 1;
+        savedTx.value = ox;
+        savedTy.value = oy;
+        return true;
+      }
+
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const targetZoom = Math.min(currZoom, 2.35);
+      const nextTotalS = bScale * targetZoom;
+      const clamped = clampCameraWorklet(
+        targetZoom,
+        w * 0.5 - cx * nextTotalS,
+        uH * 0.5 - cy * nextTotalS
+      );
+      zoom.value = withTiming(clamped.z, ease);
+      tx.value = withTiming(clamped.x, ease);
+      ty.value = withTiming(clamped.y, ease);
+      savedZoom.value = clamped.z;
+      savedTx.value = clamped.x;
+      savedTy.value = clamped.y;
+      return true;
+    },
+    [
+      baseOx,
+      baseOy,
+      baseScale,
+      cellStep,
+      clampCameraWorklet,
+      savedTx,
+      savedTy,
+      savedZoom,
+      tx,
+      ty,
+      usableHVal,
+      viewportW,
+      zoom,
+    ]
+  );
+
+  const triggerAutoEscapeCascade = useCallback(
+    (delayMs = 360) => {
+      const gridSize = generated.gridSize;
+      if (statusModalRef.current !== 'none' || livesRef.current <= 0) {
+        isAutoEscapingRef.current = false;
+        return;
+      }
+
+      const initialWave = findClearBlockedArrows(gridSize);
+      if (initialWave.length === 0) {
+        isAutoEscapingRef.current = false;
+        return;
+      }
+
+      const cascadeSeq = ++autoEscapeSeqRef.current;
+      isAutoEscapingRef.current = true;
+      const initialCameraMoved = focusArrowInView(initialWave);
+      const initialWait = initialCameraMoved ? Math.max(delayMs, 480) : delayMs;
+
+      const runWave = () => {
+        if (cascadeSeq !== autoEscapeSeqRef.current) return;
+        if (statusModalRef.current !== 'none' || livesRef.current <= 0) {
+          isAutoEscapingRef.current = false;
+          return;
+        }
+
+        const wave = findClearBlockedArrows(gridSize);
+        if (wave.length === 0) {
+          scheduleTimeout(() => {
+            if (cascadeSeq !== autoEscapeSeqRef.current) return;
+            if (findClearBlockedArrows(gridSize).length === 0) {
+              isAutoEscapingRef.current = false;
+            }
+          }, 140);
+          return;
+        }
+
+        const occ = occGridRef.current;
+        const owners = cellOwnerRef.current;
+        const waveIds = new Set<string>();
+        for (let i = 0; i < wave.length; i++) {
+          const item = wave[i];
+          waveIds.add(item.id);
+          escapingIdsRef.current.add(item.id);
+          for (let j = 0; j < item.cells.length; j++) {
+            const pt = item.cells[j];
+            const flatIdx = pt.r * gridSize + pt.c;
+            occ[flatIdx] = 0;
+            owners[flatIdx] = -1;
+          }
+        }
+
+        feedback.playEscape();
+        setHintTargetId((prev) => (prev && waveIds.has(prev) ? null : prev));
+        // Clear isBlocked so the arrow turns BLUE as it auto-escapes
+        arrowsRef.current = arrowsRef.current.map((a) =>
+          waveIds.has(a.id) ? { ...a, isBlocked: false, state: 'escaping' } : a
+        );
+        setArrows((prev) =>
+          prev.map((a) =>
+            waveIds.has(a.id) ? { ...a, isBlocked: false, state: 'escaping' } : a
+          )
+        );
+
+        const nextWave = findClearBlockedArrows(gridSize);
+        if (nextWave.length > 0) {
+          const nextCameraMoved = focusArrowInView(nextWave);
+          scheduleTimeout(runWave, nextCameraMoved ? 400 : 260);
+        } else {
+          scheduleTimeout(() => {
+            if (cascadeSeq !== autoEscapeSeqRef.current) return;
+            const delayedWave = findClearBlockedArrows(gridSize);
+            if (delayedWave.length === 0) {
+              isAutoEscapingRef.current = false;
+            } else {
+              const moved = focusArrowInView(delayedWave);
+              if (moved) {
+                scheduleTimeout(runWave, 320);
+              } else {
+                runWave();
+              }
+            }
+          }, 160);
+        }
+      };
+
+      scheduleTimeout(runWave, initialWait);
+    },
+    [findClearBlockedArrows, focusArrowInView, generated.gridSize]
+  );
+
+  const handleBlockedComplete = useCallback(
+    (id: string) => {
+      arrowsRef.current = arrowsRef.current.map((a) =>
         a.id === id
           ? {
               ...a,
@@ -481,18 +728,39 @@ export function GameplayScreen({
               bumpDurationMs: undefined,
             }
           : a
-      )
-    );
-    if (livesRef.current === 0) {
-      setStatusModal('failed');
-    }
-  }, []);
+      );
+      setArrows((prev) =>
+        prev.map((a) =>
+          a.id === id
+            ? {
+                ...a,
+                state: 'idle',
+                isBlocked: true,
+                bumpDistancePx: undefined,
+                bumpDurationMs: undefined,
+              }
+            : a
+        )
+      );
+      if (livesRef.current === 0) {
+        isAutoEscapingRef.current = false;
+        setStatusModal('failed');
+        return;
+      }
+      // If the blocker escaped while this arrow was mid-rebound, auto-escape after a short visible beat
+      if (findClearBlockedArrows(generated.gridSize).length > 0) {
+        triggerAutoEscapeCascade(320);
+      }
+    },
+    [findClearBlockedArrows, generated.gridSize, triggerAutoEscapeCascade]
+  );
 
   const handlePenaltyComplete = useCallback((id: string) => {
     setArrows((prev) =>
       prev.map((a) => (a.id === id ? { ...a, state: 'idle' } : a))
     );
     if (livesRef.current === 0) {
+      isAutoEscapingRef.current = false;
       setStatusModal('failed');
     }
   }, []);
@@ -500,6 +768,7 @@ export function GameplayScreen({
   const handleTapArrow = useCallback(
     (arrow: ArrowTile) => {
       if (statusModalRef.current !== 'none') return;
+      if (isAutoEscapingRef.current) return;
       if (arrow.state !== 'idle') return;
       if (escapingIdsRef.current.has(arrow.id)) return;
 
@@ -527,6 +796,10 @@ export function GameplayScreen({
         setArrows((prev) =>
           prev.map((a) => (a.id === arrow.id ? { ...a, state: 'escaping' } : a))
         );
+
+        if (findClearBlockedArrows(gridSize).length > 0) {
+          triggerAutoEscapeCascade(360);
+        }
         return;
       }
 
@@ -584,7 +857,14 @@ export function GameplayScreen({
         )
       );
     },
-    [cellStep, generated.gridSize, strokeWidth, triggerHeartsShake]
+    [
+      cellStep,
+      findClearBlockedArrows,
+      generated.gridSize,
+      strokeWidth,
+      triggerAutoEscapeCascade,
+      triggerHeartsShake,
+    ]
   );
 
   // O(1) Grid-cell tap resolver mapped directly from screen pixel -> board coordinates
@@ -598,6 +878,7 @@ export function GameplayScreen({
       curBaseScale: number
     ) => {
       if (statusModalRef.current !== 'none') return;
+      if (isAutoEscapingRef.current) return;
       if (Date.now() < suppressTapUntilRef.current) return;
       const totalScale = curBaseScale * curZoom;
       if (totalScale <= 0) return;
@@ -655,42 +936,6 @@ export function GameplayScreen({
       }
     },
     [cellStep, generated.arrows, generated.gridSize, handleTapArrow]
-  );
-
-  const clampCameraWorklet = useCallback(
-    (nextZoom: number, nextTx: number, nextTy: number) => {
-      'worklet';
-      const w = viewportW.value;
-      const h = viewportH.value;
-      const uH = usableHVal.value;
-      const ox = baseOx.value;
-      const oy = baseOy.value;
-      const bScale = baseScale.value;
-
-      const z = Math.min(maxZoomScale, Math.max(MIN_ZOOM_SCALE, nextZoom));
-      if (z <= 1.0005) {
-        return { z: 1, x: ox, y: oy };
-      }
-
-      const t = Math.min(1, (z - 1) / 0.25);
-      const scaledBoard = BOARD_VIEWBOX * bScale * z;
-      const freeMinTx = Math.min(ox, w * 0.36 - scaledBoard);
-      const freeMaxTx = Math.max(ox, w * 0.64);
-      const freeMinTy = Math.min(oy, uH * 0.36 - scaledBoard);
-      const freeMaxTy = Math.max(oy, h * 0.66);
-
-      const minTx = ox + (freeMinTx - ox) * t;
-      const maxTx = ox + (freeMaxTx - ox) * t;
-      const minTy = oy + (freeMinTy - oy) * t;
-      const maxTy = oy + (freeMaxTy - oy) * t;
-
-      return {
-        z,
-        x: Math.max(minTx, Math.min(maxTx, nextTx)),
-        y: Math.max(minTy, Math.min(maxTy, nextTy)),
-      };
-    },
-    [baseOx, baseOy, baseScale, maxZoomScale, usableHVal, viewportH, viewportW]
   );
 
   const pinchGesture = useMemo(
@@ -844,7 +1089,7 @@ export function GameplayScreen({
   );
 
   const handleUseHint = () => {
-    if (statusModal !== 'none' || remainingCount === 0) return;
+    if (statusModal !== 'none' || isAutoEscapingRef.current || remainingCount === 0) return;
     if (hints <= 0) {
       onRequestAd('rewarded_hint', () => {
         onGrantHint(1);
