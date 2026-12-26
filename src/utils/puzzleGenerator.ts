@@ -151,58 +151,40 @@ export function findEscapableArrow(
   return null;
 }
 
-export const MAX_GRID_SIZE = 32;
-export const POST_100_GRID_INTERVAL = 40;
-
-/**
- * Infinite-level progressive grid scaling:
- * - Lv 1–100: fast progression from 6x6 (~11 arrows) through 18x18 (100+ arrows) to 24x24 (~175 arrows).
- * - Lv 101+: widens at 40-level intervals (26x26 -> 28x28 -> 30x30 -> 32x32 max cap at Lv 221+).
- */
-export function getGridSizeForLevel(level: number): number {
-  const safeLevel = Math.max(1, Math.floor(level));
-  if (safeLevel <= 2) return 6;
-  if (safeLevel <= 5) return 8;
-  if (safeLevel <= 9) return 10;
-  if (safeLevel <= 15) return 12;
-  if (safeLevel <= 22) return 14;
-  if (safeLevel <= 30) return 16;
-  if (safeLevel <= 40) return 18;
-  if (safeLevel <= 55) return 20;
-  if (safeLevel <= 75) return 22;
-  if (safeLevel <= 100) return 24;
-
-  const post100Step = Math.floor((safeLevel - 101) / POST_100_GRID_INTERVAL) + 1;
-  return Math.min(MAX_GRID_SIZE, 24 + post100Step * 2);
-}
+/** Hard ceiling for arrows per level (strictly capped under 300) */
+export const MAX_ARROWS = 290;
+/** Minimum arrow floor once past the initial ramp (Lv 16+) */
+export const MIN_ARROWS_POST_RAMP = 115;
+/** Upper grid resolution allowing 110-260 long winding arrows even on curved silhouettes */
+export const MAX_GRID_SIZE = 44;
 
 const SMALL_GRID_SHAPES: Array<{ shape: PuzzleShape; weight: number }> = [
-  { shape: 'square', weight: 1.5 },
+  { shape: 'square', weight: 1.4 },
   { shape: 'rect_horizontal', weight: 1.3 },
   { shape: 'rect_vertical', weight: 1.3 },
-  { shape: 'diamond', weight: 1.3 },
-  { shape: 'triangle', weight: 1.3 },
-  { shape: 'circle', weight: 1.1 },
-  { shape: 'hexagon', weight: 1.0 },
-  { shape: 'cross', weight: 0.9 },
+  { shape: 'diamond', weight: 1.25 },
+  { shape: 'triangle', weight: 1.25 },
+  { shape: 'circle', weight: 1.15 },
+  { shape: 'hexagon', weight: 1.05 },
+  { shape: 'cross', weight: 0.95 },
 ];
 
 const ALL_SHAPES: Array<{ shape: PuzzleShape; weight: number }> = [
-  { shape: 'square', weight: 1.45 },
+  { shape: 'square', weight: 1.4 },
   { shape: 'rect_horizontal', weight: 1.3 },
   { shape: 'rect_vertical', weight: 1.3 },
   { shape: 'triangle', weight: 1.3 },
   { shape: 'diamond', weight: 1.25 },
-  { shape: 'circle', weight: 1.1 },
-  { shape: 'hexagon', weight: 1.0 },
-  { shape: 'cross', weight: 0.9 },
+  { shape: 'circle', weight: 1.15 },
+  { shape: 'hexagon', weight: 1.05 },
+  { shape: 'cross', weight: 0.95 },
   { shape: 'leaf', weight: 1.15 },
-  { shape: 'apple', weight: 1.05 },
+  { shape: 'apple', weight: 1.1 },
   { shape: 'pear', weight: 1.0 },
-  { shape: 'strawberry', weight: 1.0 },
-  { shape: 'cherry', weight: 1.0 },
-  { shape: 'pineapple', weight: 0.95 },
-  { shape: 'heart', weight: 1.15 },
+  { shape: 'strawberry', weight: 1.05 },
+  { shape: 'cherry', weight: 0.95 },
+  { shape: 'pineapple', weight: 1.0 },
+  { shape: 'heart', weight: 1.2 },
   { shape: 'random_blob', weight: 1.2 },
   { shape: 'random_poly', weight: 1.2 },
 ];
@@ -223,9 +205,9 @@ const shapeCache = new Map<number, PuzzleShape>();
 
 /**
  * Deterministic shape selector across levels:
- * - Lv 1–9 introduce core geometric & classic silhouettes (square, horizontal/vertical rectangles, diamond, triangle, circle, leaf, heart, apple).
- * - Lv 10+ draws deterministically from geometric, fruit/nature, and procedural random shapes without repeating within 4 consecutive levels,
- *   so shapes like square, diamond, rectangles, triangles, or fruits return naturally at irregular ~8–25 level intervals.
+ * - Lv 1–9 introduce core geometric & classic silhouettes.
+ * - Lv 10+ draws deterministically from geometric, fruit/nature, and procedural random shapes
+ *   without repeating within 4 consecutive levels.
  */
 export function getShapeForLevel(level: number): PuzzleShape {
   const safeLevel = Math.max(1, Math.floor(level));
@@ -235,7 +217,6 @@ export function getShapeForLevel(level: number): PuzzleShape {
   const startLevel = safeLevel > 5000 ? safeLevel - 20 : 1;
   let maxComputed = 0;
   if (startLevel === 1) {
-    // Seed curated levels fast
     for (let l = 1; l <= CURATED_INTRO_SHAPES.length; l++) {
       if (!shapeCache.has(l)) {
         shapeCache.set(l, CURATED_INTRO_SHAPES[l - 1]);
@@ -254,8 +235,7 @@ export function getShapeForLevel(level: number): PuzzleShape {
       continue;
     }
 
-    const baseGrid = getGridSizeForLevel(l);
-    const pool = baseGrid <= 8 ? SMALL_GRID_SHAPES : ALL_SHAPES;
+    const pool = l <= 5 ? SMALL_GRID_SHAPES : ALL_SHAPES;
     const recent = new Set<PuzzleShape>();
     for (let prev = 1; prev <= 4; prev++) {
       const prevShape = shapeCache.get(l - prev);
@@ -267,7 +247,6 @@ export function getShapeForLevel(level: number): PuzzleShape {
     const totalWeight = candidates.reduce((sum, item) => sum + item.weight, 0);
 
     const rng = mulberry32((l * 0x45d9f3b + 0x27d4eb2d) >>> 0);
-    // Mix extra step so low bits vary smoothly
     rng();
     let roll = rng() * totalWeight;
     let picked = candidates[candidates.length - 1].shape;
@@ -282,6 +261,74 @@ export function getShapeForLevel(level: number): PuzzleShape {
   }
 
   return shapeCache.get(safeLevel) ?? 'square';
+}
+
+/**
+ * Dynamic, full-board target arrow count per level:
+ * - Lv 1–5: Easy difficulty, yet full & satisfying boards (24 → 52 arrows).
+ * - Lv 6–15: Full-board ramp straight into 100+ arrows (Lv 6 ≈ 70, Lv 10 ≈ 115, Lv 13 ≈ 135–155).
+ * - Lv 16+: ALWAYS > 100 arrows, varying deterministically inside ~118–282 arrows (hard cap <= 290).
+ */
+export function getTargetArrowCountForLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+
+  // Lv 1–5: Easy & approachable, yet filled with satisfying long curved arrows (no tiny stub spam)
+  if (safeLevel === 1) return 22;
+  if (safeLevel === 2) return 27;
+  if (safeLevel === 3) return 33;
+  if (safeLevel === 4) return 39;
+  if (safeLevel === 5) return 45;
+
+  const rng = mulberry32((safeLevel * 0x2c1b3c6d + 0x165667b1) >>> 0);
+  rng();
+  const r = rng();
+
+  // Lv 6–15: Rapid ramp into rich, labyrinthine full-board puzzles
+  if (safeLevel === 6) return 58 + Math.floor(r * 10); // 58–67
+  if (safeLevel === 7) return 68 + Math.floor(r * 12); // 68–79
+  if (safeLevel === 8) return 78 + Math.floor(r * 14); // 78–91
+  if (safeLevel === 9) return 88 + Math.floor(r * 14); // 88–101
+  if (safeLevel === 10) return 96 + Math.floor(r * 16); // 96–111
+  if (safeLevel === 11) return 104 + Math.floor(r * 18); // 104–121
+  if (safeLevel === 12) return 110 + Math.floor(r * 22); // 110–131
+  if (safeLevel === 13) return 116 + Math.floor(r * 24); // 116–139
+  if (safeLevel === 14) return 118 + Math.floor(r * 30); // 118–147
+  if (safeLevel === 15) return 122 + Math.floor(r * 38); // 122–159
+
+  // Lv 16+: Always > 100 arrows, varying organically across ~115–265 (hard cap 290)
+  // Balances high arrow count with long, meandering multi-turn labyrinth arrows
+  const rampT = Math.min(1, (safeLevel - 16) / 16);
+  const maxForLevel = Math.round(180 + rampT * 82); // 180 → 262
+  const minForLevel = Math.round(MIN_ARROWS_POST_RAMP + rampT * 5); // 115 → 120
+
+  const bucketPhase = (safeLevel + Math.floor(r * 3)) % 3;
+  const r2 = rng();
+  const span = Math.max(20, maxForLevel - minForLevel);
+  let target: number;
+  if (bucketPhase === 0) {
+    target = minForLevel + Math.floor(r2 * span * 0.4);
+  } else if (bucketPhase === 1) {
+    target = minForLevel + Math.floor(span * (0.32 + r2 * 0.36));
+  } else {
+    target = minForLevel + Math.floor(span * (0.62 + r2 * 0.38));
+  }
+
+  return Math.max(MIN_ARROWS_POST_RAMP, Math.min(MAX_ARROWS - 6, target));
+}
+
+function getBaseAverageArrowLen(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+  if (safeLevel <= 2) return 4.6;
+  if (safeLevel <= 5) return 5.3;
+  if (safeLevel <= 15) return 6.1;
+  return 6.7;
+}
+
+function getBaseFillForLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+  if (safeLevel <= 2) return 0.945;
+  if (safeLevel <= 5) return 0.96;
+  return 0.97;
 }
 
 function pointToSegmentDist(
@@ -321,7 +368,7 @@ function rotatedEllipseInside(
 }
 
 /**
- * Generates a clean, 4-connected silhouette mask on a `gridSize x gridSize` board
+ * Generates a bold, plump, 4-connected silhouette mask on a `gridSize x gridSize` board
  * with zero isolated 1-cell orphans.
  */
 function buildShapeMask(
@@ -337,9 +384,9 @@ function buildShapeMask(
     return { mask, playableCells: totalCells };
   }
 
-  // Exact crisp pixel bands for horizontal & vertical rectangles
+  // Bold horizontal & vertical rectangles filling most of the viewport
   if (shape === 'rect_horizontal' || shape === 'rect_vertical') {
-    const band = Math.max(4, Math.min(gridSize - 2, Math.round(gridSize * 0.62)));
+    const band = Math.max(4, Math.min(gridSize - 2, Math.round(gridSize * 0.68)));
     const start = Math.floor((gridSize - band) / 2);
     const end = start + band - 1;
     let count = 0;
@@ -358,15 +405,13 @@ function buildShapeMask(
     return { mask, playableCells: count };
   }
 
-  // Normalized thickness >= 1.52 / gridSize guarantees any diagonal line/stem is strictly 4-connected
-  const stemHalfW = Math.max(0.085, 1.54 / gridSize);
+  const stemHalfW = Math.max(0.095, 1.56 / gridSize);
   const rng = mulberry32((level * 0x9e3779b1 + 0x3c6ef372) >>> 0);
 
-  // Precompute seeded parameters for procedural shapes once per board
   const triInverted = rng() < 0.22;
-  const blobA2 = (rng() * 2 - 1) * 0.16;
-  const blobA3 = (rng() * 2 - 1) * 0.11;
-  const blobA4 = (rng() * 2 - 1) * 0.065;
+  const blobA2 = (rng() * 2 - 1) * 0.14;
+  const blobA3 = (rng() * 2 - 1) * 0.1;
+  const blobA4 = (rng() * 2 - 1) * 0.06;
   const blobP2 = rng() * Math.PI * 2;
   const blobP3 = rng() * Math.PI * 2;
   const blobP4 = rng() * Math.PI * 2;
@@ -383,23 +428,23 @@ function buildShapeMask(
 
       switch (shape) {
         case 'diamond': {
-          const pad = gridSize <= 8 ? 1.04 : 0.99;
+          const pad = gridSize <= 10 ? 1.06 : 1.02;
           inside = Math.abs(nx) + Math.abs(ny) <= pad;
           break;
         }
 
         case 'triangle': {
           const yCoord = triInverted ? -ny : ny;
-          if (yCoord >= -0.92 && yCoord <= 0.92) {
-            const t = (yCoord + 0.92) / 1.84;
-            const halfW = Math.max(1.05 / gridSize, 0.1 + 0.84 * t);
+          if (yCoord >= -0.94 && yCoord <= 0.94) {
+            const t = (yCoord + 0.94) / 1.88;
+            const halfW = Math.max(1.08 / gridSize, 0.12 + 0.86 * t);
             inside = Math.abs(nx) <= halfW;
           }
           break;
         }
 
         case 'circle': {
-          const rad = gridSize <= 8 ? 0.97 : 0.94;
+          const rad = gridSize <= 10 ? 0.98 : 0.96;
           inside = nx * nx + ny * ny <= rad * rad;
           break;
         }
@@ -407,61 +452,59 @@ function buildShapeMask(
         case 'hexagon': {
           const ax = Math.abs(nx);
           const ay = Math.abs(ny);
-          inside = Math.max(ax * 1.05, ax * 0.525 + ay * 0.91) <= 0.94;
+          inside = Math.max(ax * 1.02, ax * 0.51 + ay * 0.89) <= 0.96;
           break;
         }
 
         case 'cross': {
-          const armW = gridSize <= 10 ? 0.42 : 0.37;
+          const armW = 0.44;
           inside =
-            (Math.abs(nx) <= armW && Math.abs(ny) <= 0.94) ||
-            (Math.abs(ny) <= armW && Math.abs(nx) <= 0.94);
+            (Math.abs(nx) <= armW && Math.abs(ny) <= 0.96) ||
+            (Math.abs(ny) <= armW && Math.abs(nx) <= 0.96);
           break;
         }
 
         case 'leaf': {
-          // Diagonal leaf blade (pointing upper-left) with curved stem (lower-right)
+          // Bold diagonal leaf blade with thick curved stem
           const u = (nx + ny) * 0.70710678;
           const v = (ny - nx) * 0.70710678;
-          if (u >= -0.92 && u <= 0.54) {
-            const s = (u + 0.92) / 1.46;
+          if (u >= -0.94 && u <= 0.58) {
+            const s = (u + 0.94) / 1.52;
             const bladeHalfW =
-              0.72 * Math.sin(Math.pow(s, 0.76) * Math.PI) + 0.1 * (1 - s);
+              0.78 * Math.sin(Math.pow(s, 0.74) * Math.PI) + 0.11 * (1 - s);
             if (Math.abs(v) <= bladeHalfW) inside = true;
           }
-          if (!inside && u >= 0.44 && u <= 0.98) {
-            const curveCenter = 0.06 * Math.sin((u - 0.44) * 5.2);
-            if (Math.abs(v - curveCenter) <= stemHalfW) inside = true;
+          if (!inside && u >= 0.44 && u <= 1.0) {
+            const curveCenter = 0.055 * Math.sin((u - 0.44) * 5.0);
+            if (Math.abs(v - curveCenter) <= stemHalfW * 1.1) inside = true;
           }
           break;
         }
 
         case 'apple': {
           const ax = Math.abs(nx);
-          const ay = ny - 0.1;
+          const ay = ny - 0.09;
           const cleft =
             ay < 0
-              ? 0.17 * Math.exp(-(ax * ax) / 0.045)
-              : -0.1 * Math.exp(-(ax * ax) / 0.032);
-          const scaleX = 0.8 - 0.14 * Math.max(-0.55, ay);
+              ? 0.16 * Math.exp(-(ax * ax) / 0.048)
+              : -0.09 * Math.exp(-(ax * ax) / 0.036);
+          const scaleX = 0.86 - 0.13 * Math.max(-0.55, ay);
           if (
             (ax * ax) / (scaleX * scaleX) +
-              ((ay + cleft) * (ay + cleft)) / (0.68 * 0.68) <=
+              ((ay + cleft) * (ay + cleft)) / (0.72 * 0.72) <=
             1.0
           ) {
             inside = true;
           }
-          // Curved top stem
           if (
             !inside &&
-            pointToSegmentDist(nx, ny, 0.0, -0.38, 0.1, -0.84) <= stemHalfW
+            pointToSegmentDist(nx, ny, 0.0, -0.38, 0.09, -0.86) <= stemHalfW
           ) {
             inside = true;
           }
-          // Small accent leaf
           if (
             !inside &&
-            rotatedEllipseInside(nx, ny, 0.28, -0.68, 0.24, 0.12, -0.45)
+            rotatedEllipseInside(nx, ny, 0.3, -0.68, 0.27, 0.135, -0.42)
           ) {
             inside = true;
           }
@@ -469,15 +512,15 @@ function buildShapeMask(
         }
 
         case 'pear': {
-          const dBelly = Math.hypot(nx, ny - 0.28) - 0.62;
-          const dNeck = Math.hypot(nx, ny + 0.2) - 0.37;
-          const k = 0.34;
+          const dBelly = Math.hypot(nx, ny - 0.27) - 0.67;
+          const dNeck = Math.hypot(nx, ny + 0.2) - 0.42;
+          const k = 0.36;
           const h = Math.max(k - Math.abs(dBelly - dNeck), 0) / k;
           const smoothD = Math.min(dBelly, dNeck) - h * h * k * 0.25;
           if (smoothD <= 0) inside = true;
           if (
             !inside &&
-            pointToSegmentDist(nx, ny, 0.0, -0.46, 0.08, -0.88) <= stemHalfW
+            pointToSegmentDist(nx, ny, 0.0, -0.48, 0.08, -0.9) <= stemHalfW
           ) {
             inside = true;
           }
@@ -485,26 +528,24 @@ function buildShapeMask(
         }
 
         case 'strawberry': {
-          // Crown leaves + short top stem
           if (
-            pointToSegmentDist(nx, ny, 0.0, -0.5, 0.0, -0.88) <= stemHalfW ||
-            (ny >= -0.66 && ny <= -0.38 && Math.abs(nx) <= 0.54)
+            pointToSegmentDist(nx, ny, 0.0, -0.5, 0.0, -0.9) <= stemHalfW ||
+            (ny >= -0.68 && ny <= -0.36 && Math.abs(nx) <= 0.6)
           ) {
             inside = true;
           }
-          // Berry body
-          if (!inside && ny >= -0.52 && ny <= 0.86) {
+          if (!inside && ny >= -0.54 && ny <= 0.89) {
             const topRound =
               ny < -0.2
-                ? Math.sqrt(Math.max(0, 1 - Math.pow((-0.2 - ny) / 0.34, 2)))
+                ? Math.sqrt(Math.max(0, 1 - Math.pow((-0.2 - ny) / 0.36, 2)))
                 : 1;
             const taper =
               ny >= -0.2
-                ? Math.pow(Math.max(0, 1 - (ny + 0.2) / 1.08), 0.6)
+                ? Math.pow(Math.max(0, 1 - (ny + 0.2) / 1.11), 0.56)
                 : 1;
             const halfW = Math.max(
-              ny <= 0.78 ? 1.05 / gridSize : 0,
-              0.74 * topRound * taper
+              ny <= 0.8 ? 1.08 / gridSize : 0,
+              0.8 * topRound * taper
             );
             if (Math.abs(nx) <= halfW) inside = true;
           }
@@ -512,25 +553,23 @@ function buildShapeMask(
         }
 
         case 'cherry': {
-          // Twin plump round cherries
+          // Plump twin cherries filling the lower frame cleanly
           if (
-            Math.hypot(nx + 0.42, ny - 0.42) <= 0.39 ||
-            Math.hypot(nx - 0.42, ny - 0.42) <= 0.39
+            Math.hypot(nx + 0.43, ny - 0.4) <= 0.45 ||
+            Math.hypot(nx - 0.43, ny - 0.4) <= 0.45
           ) {
             inside = true;
           }
-          // Twin Y-stems meeting at top peak
           if (
             !inside &&
-            (pointToSegmentDist(nx, ny, -0.4, 0.14, 0.02, -0.78) <= stemHalfW ||
-              pointToSegmentDist(nx, ny, 0.4, 0.14, 0.02, -0.78) <= stemHalfW)
+            (pointToSegmentDist(nx, ny, -0.42, 0.14, 0.0, -0.8) <= stemHalfW * 1.1 ||
+              pointToSegmentDist(nx, ny, 0.42, 0.14, 0.0, -0.8) <= stemHalfW * 1.1)
           ) {
             inside = true;
           }
-          // Top side leaf
           if (
             !inside &&
-            rotatedEllipseInside(nx, ny, 0.28, -0.66, 0.25, 0.125, 0.35)
+            rotatedEllipseInside(nx, ny, 0.3, -0.67, 0.29, 0.145, 0.34)
           ) {
             inside = true;
           }
@@ -538,16 +577,14 @@ function buildShapeMask(
         }
 
         case 'pineapple': {
-          // Oval pineapple fruit body
-          if ((nx * nx) / (0.58 * 0.58) + ((ny - 0.26) * (ny - 0.26)) / (0.62 * 0.62) <= 1) {
+          if ((nx * nx) / (0.64 * 0.64) + ((ny - 0.25) * (ny - 0.25)) / (0.66 * 0.66) <= 1) {
             inside = true;
           }
-          // 3-frond spiky crown
           if (
             !inside &&
-            (pointToSegmentDist(nx, ny, 0, -0.26, 0, -0.9) <= stemHalfW * 1.15 ||
-              pointToSegmentDist(nx, ny, -0.08, -0.26, -0.46, -0.78) <= stemHalfW * 1.05 ||
-              pointToSegmentDist(nx, ny, 0.08, -0.26, 0.46, -0.78) <= stemHalfW * 1.05)
+            (pointToSegmentDist(nx, ny, 0, -0.26, 0, -0.92) <= stemHalfW * 1.35 ||
+              pointToSegmentDist(nx, ny, -0.1, -0.26, -0.48, -0.78) <= stemHalfW * 1.2 ||
+              pointToSegmentDist(nx, ny, 0.1, -0.26, 0.48, -0.78) <= stemHalfW * 1.2)
           ) {
             inside = true;
           }
@@ -555,8 +592,8 @@ function buildShapeMask(
         }
 
         case 'heart': {
-          const hx = nx * 1.2;
-          const hy = (-ny + 0.08) * 1.16;
+          const hx = nx * 1.14;
+          const hy = (-ny + 0.08) * 1.11;
           const t = hx * hx + hy * hy - 1;
           inside = t * t * t - hx * hx * (hy * hy * hy) <= 0;
           break;
@@ -565,46 +602,46 @@ function buildShapeMask(
         case 'random_blob': {
           const theta = Math.atan2(ny, nx) + blobTilt;
           const r =
-            0.73 +
+            0.79 +
             blobA2 * Math.cos(2 * theta + blobP2) +
             blobA3 * Math.cos(3 * theta + blobP3) +
             blobA4 * Math.cos(4 * theta + blobP4);
-          inside = Math.hypot(nx, ny) <= Math.min(0.95, Math.max(0.42, r));
+          inside = Math.hypot(nx, ny) <= Math.min(0.97, Math.max(0.48, r));
           break;
         }
 
         case 'random_poly':
         default: {
           if (polyVariant === 0) {
-            // Thick hollow ring / frame
+            // Bold hollow ring / frame
             const d = Math.hypot(nx, ny);
-            inside = d >= 0.34 && d <= 0.94;
+            inside = d >= 0.3 && d <= 0.96;
           } else if (polyVariant === 1) {
             // 4-point rounded star
             const val =
               Math.pow(Math.abs(nx), 0.78) + Math.pow(Math.abs(ny), 0.78);
-            inside = val <= 0.96 || Math.hypot(nx, ny) <= 0.34;
+            inside = val <= 1.02 || Math.hypot(nx, ny) <= 0.38;
           } else if (polyVariant === 2) {
             // Hourglass / butterfly
             inside =
-              Math.abs(ny) <= 0.9 &&
-              Math.abs(nx) <= 0.28 + 0.62 * Math.abs(ny);
+              Math.abs(ny) <= 0.94 &&
+              Math.abs(nx) <= 0.32 + 0.62 * Math.abs(ny);
           } else if (polyVariant === 3) {
             // Heraldic shield
-            if (ny >= -0.88 && ny <= 0.9) {
+            if (ny >= -0.92 && ny <= 0.94) {
               const halfW =
-                ny <= 0.04
-                  ? 0.82
+                ny <= 0.05
+                  ? 0.88
                   : Math.max(
-                      ny <= 0.82 ? 1.05 / gridSize : 0,
-                      0.82 * Math.pow(Math.max(0, 1 - (ny - 0.04) / 0.88), 0.62)
+                      ny <= 0.84 ? 1.08 / gridSize : 0,
+                      0.88 * Math.pow(Math.max(0, 1 - (ny - 0.05) / 0.9), 0.58)
                     );
               inside = Math.abs(nx) <= halfW;
             }
           } else if (polyVariant === 4) {
             // Stepped ziggurat pyramid
-            if (ny >= -0.9 && ny <= 0.9) {
-              const halfW = ny < -0.32 ? 0.34 : ny < 0.3 ? 0.62 : 0.9;
+            if (ny >= -0.92 && ny <= 0.92) {
+              const halfW = ny < -0.32 ? 0.38 : ny < 0.3 ? 0.66 : 0.94;
               inside = Math.abs(nx) <= halfW;
             }
           } else {
@@ -617,11 +654,11 @@ function buildShapeMask(
               ry = tmp;
             }
             inside =
-              rx >= -0.9 &&
-              rx <= 0.9 &&
-              ry >= -0.9 &&
-              ry <= 0.9 &&
-              (rx <= -0.02 || ry >= 0.02);
+              rx >= -0.94 &&
+              rx <= 0.94 &&
+              ry >= -0.94 &&
+              ry <= 0.94 &&
+              (rx <= 0.04 || ry >= -0.04);
           }
           break;
         }
@@ -673,7 +710,7 @@ function buildShapeMask(
     mask[bestComponent[i]] = 1;
   }
 
-  // Prune any isolated 0-neighbor cell just in case
+  // Prune any isolated 0-neighbor cell
   for (let i = 0; i < totalCells; i++) {
     if (mask[i] !== 1) continue;
     const cr = Math.floor(i / gridSize);
@@ -700,7 +737,7 @@ function buildShapeMask(
     if (mask[i] === 1) playableCells += 1;
   }
 
-  if (playableCells < 12) {
+  if (playableCells < 16) {
     mask.fill(1);
     return { mask, playableCells: totalCells };
   }
@@ -708,44 +745,43 @@ function buildShapeMask(
   return { mask, playableCells };
 }
 
-function getTierProgress(level: number): { tier: number; tierProgress: number } {
+/**
+ * Dynamically solves the minimum grid resolution so the level's shape holds
+ * the target arrow count densely without wasting empty outer cells.
+ */
+function solveGridAndMask(level: number, shape: PuzzleShape, targetArrows: number): {
+  gridSize: number;
+  mask: Uint8Array;
+  playableCells: number;
+} {
   const safeLevel = Math.max(1, Math.floor(level));
-  const bounds: Array<[number, number]> = [
-    [1, 2],
-    [3, 5],
-    [6, 9],
-    [10, 15],
-    [16, 22],
-    [23, 30],
-    [31, 40],
-    [41, 55],
-    [56, 75],
-    [76, 100],
-  ];
-  for (let i = 0; i < bounds.length; i++) {
-    const [lo, hi] = bounds[i];
-    if (safeLevel <= hi) {
-      const span = Math.max(1, hi - lo);
-      return {
-        tier: i,
-        tierProgress: Math.min(1, Math.max(0, (safeLevel - lo) / span)),
-      };
-    }
+  const avgLen = getBaseAverageArrowLen(safeLevel);
+  const fill = getBaseFillForLevel(safeLevel);
+  const neededPlayable = Math.ceil((targetArrows * avgLen) / fill);
+  const minStart = safeLevel <= 2 ? 8 : safeLevel <= 5 ? 10 : 12;
+
+  let gridSize = Math.max(minStart, Math.ceil(Math.sqrt(neededPlayable)));
+  if (gridSize > MAX_GRID_SIZE) gridSize = MAX_GRID_SIZE;
+
+  let result = buildShapeMask(safeLevel, shape, gridSize);
+  while (result.playableCells < neededPlayable && gridSize < MAX_GRID_SIZE) {
+    gridSize += 1;
+    result = buildShapeMask(safeLevel, shape, gridSize);
   }
-  const postIdx = Math.floor((safeLevel - 101) / POST_100_GRID_INTERVAL);
-  const posInPost = (safeLevel - 101) % POST_100_GRID_INTERVAL;
-  const maxPostIdx = Math.floor((MAX_GRID_SIZE - 26) / 2);
-  if (postIdx >= maxPostIdx) {
-    // Cap tier at 32x32 while oscillating/climbing complexity within every 40-level infinite cycle
-    return {
-      tier: bounds.length + maxPostIdx,
-      tierProgress: posInPost / (POST_100_GRID_INTERVAL - 1),
-    };
-  }
+
   return {
-    tier: bounds.length + postIdx,
-    tierProgress: posInPost / (POST_100_GRID_INTERVAL - 1),
+    gridSize,
+    mask: result.mask,
+    playableCells: result.playableCells,
   };
+}
+
+/** Returns the dynamic grid dimension chosen for `level`. */
+export function getGridSizeForLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+  const shape = getShapeForLevel(safeLevel);
+  const targetArrows = getTargetArrowCountForLevel(safeLevel);
+  return solveGridAndMask(safeLevel, shape, targetArrows).gridSize;
 }
 
 export function getLevelDifficulty(level: number): Difficulty {
@@ -767,30 +803,32 @@ type ArrowArchetype =
   | 'u_hook'
   | 's_curve'
   | 'winding_pipe'
-  | 'short_key';
+  | 'long_corridor';
 
 export function getShapeRulesForLevel(level: number): ShapeRules {
   const safeLevel = Math.max(1, Math.floor(level));
-  if (safeLevel === 1) {
-    return { maxBends: 3, allowUTurns: false };
+  if (safeLevel <= 2) {
+    return { maxBends: 4, allowUTurns: false };
   }
-  if (safeLevel <= 4) {
-    return { maxBends: 5, allowUTurns: true };
+  if (safeLevel === 3) {
+    return { maxBends: 6, allowUTurns: true };
   }
-  if (safeLevel <= 12) {
+  if (safeLevel <= 5) {
     return { maxBends: 8, allowUTurns: true };
   }
-  if (safeLevel <= 30) {
-    return { maxBends: 10, allowUTurns: true };
+  if (safeLevel <= 12) {
+    return { maxBends: 14, allowUTurns: true };
   }
-  return { maxBends: 14, allowUTurns: true };
+  if (safeLevel <= 30) {
+    return { maxBends: 18, allowUTurns: true };
+  }
+  return { maxBends: 22, allowUTurns: true };
 }
 
 interface LevelProgressionTargets {
+  level: number;
   gridSize: number;
   playableCells: number;
-  tier: number;
-  tierProgress: number;
   complexityFactor: number;
   targetOccupied: number;
   targetArrows: number;
@@ -801,43 +839,40 @@ interface LevelProgressionTargets {
 function getLevelTargets(
   level: number,
   gridSize: number,
-  playableCells: number
+  playableCells: number,
+  rawTargetArrows: number
 ): LevelProgressionTargets {
   const safeLevel = Math.max(1, Math.floor(level));
-  const { tier, tierProgress } = getTierProgress(safeLevel);
-  const complexityFactor = Math.min(1, (safeLevel - 1) / 220);
+  const complexityFactor =
+    safeLevel <= 5 ? 0.1 : Math.min(1, 0.22 + (safeLevel - 5) / 60);
 
-  // High-density silhouette-filling labyrinth occupancy: ~90% on Lv 1 climbing cleanly to ~95%-96.5%
-  const baseFill =
-    safeLevel === 1
-      ? 0.9
-      : safeLevel === 2
-        ? 0.92
-        : Math.min(0.965, 0.93 + tierProgress * 0.02 + Math.min(0.015, tier * 0.0012));
-  const targetOccupied = Math.min(playableCells, Math.round(playableCells * baseFill));
-
-  // Balanced average length (~3.4–3.8) to sustain rich arrow density across both square & shaped silhouettes
-  const avgArrowLen =
-    safeLevel === 1
-      ? 3.35
-      : Math.min(3.82, 3.45 + tierProgress * 0.14 + complexityFactor * 0.22);
-  const targetArrows = Math.max(
-    6,
-    Math.round(targetOccupied / avgArrowLen)
+  const baseFill = getBaseFillForLevel(safeLevel);
+  const targetOccupied = Math.min(
+    playableCells,
+    Math.round(playableCells * baseFill)
   );
 
-  // Tighter opening bottlenecks on higher grids so players genuinely hunt for entry points
-  const idealInitFree =
-    safeLevel <= 2 ? 3 : Math.max(2, Math.floor(gridSize * 0.34));
+  // Allow rich long labyrinth arrows while ensuring every level stays tightly packed
+  const maxByCells = Math.floor(targetOccupied / 3.8);
+  const minByCells = Math.max(6, Math.ceil(targetOccupied / 11.5));
+  const targetArrows = Math.max(
+    minByCells,
+    Math.min(MAX_ARROWS, maxByCells, rawTargetArrows)
+  );
 
-  // Keep 1-cell blockers minimal just to seal rare isolated pockets on large/curved masks
-  const maxOneCell = gridSize <= 8 ? 0 : Math.min(6, Math.floor(gridSize / 5));
+  // Friendly, generous openings on Easy Lv 1–5; tighter satisfying bottlenecks after Lv 5
+  const idealInitFree =
+    safeLevel <= 5
+      ? Math.max(5, Math.min(9, Math.round(targetArrows * 0.2)))
+      : Math.max(3, Math.floor(gridSize * 0.3));
+
+  // Zero 1-cell dot stubs across the entire game (clean labyrinth aesthetic)
+  const maxOneCell = 0;
 
   return {
+    level: safeLevel,
     gridSize,
     playableCells,
-    tier,
-    tierProgress,
     complexityFactor,
     targetOccupied,
     targetArrows,
@@ -913,7 +948,6 @@ export function isCleanArrowShape(
     prevDc = dc;
   }
 
-  // Visual clarity check: exit vector from head must never cross own body cells
   const exitRay = getRayCells(head.r, head.c, dir, gridSize);
   for (const rayPt of exitRay) {
     if (seen.has(keyOf(rayPt.r, rayPt.c))) {
@@ -1062,90 +1096,85 @@ function evaluatePuzzleComplexityFast(
 function pickArchetypeAndLength(
   targets: LevelProgressionTargets,
   rules: ShapeRules,
-  placedCount: number,
   occupiedCount: number,
-  longCount: number,
-  mediumCount: number,
-  shortCount: number,
   rand: () => number
-): { archetype: ArrowArchetype; desiredLen: number } {
-  const { gridSize, playableCells, targetOccupied, targetArrows, complexityFactor } = targets;
+): { archetype: ArrowArchetype; desiredLen: number; minLen: number } {
+  const { level, gridSize, playableCells } = targets;
   const cellsLeft = Math.max(1, playableCells - occupiedCount);
-  const targetCellsLeft = Math.max(2, targetOccupied - occupiedCount);
-  const arrowsRemaining = Math.max(1, targetArrows - placedCount);
-  const avgNeeded = targetCellsLeft / arrowsRemaining;
-
-  const maxLongLen = Math.min(16, Math.max(6, Math.floor(gridSize * 0.72) + 2));
-  const maxLongTarget = Math.max(3, Math.floor(targetArrows * 0.48));
   const fillRatioNow = occupiedCount / playableCells;
 
-  const pickComplexLong = (): { archetype: ArrowArchetype; desiredLen: number } => {
+  // Dramatic long winding snakes sized proportionally to board resolution
+  const capLong = Math.min(
+    level <= 2 ? 12 : level <= 5 ? 18 : 30,
+    Math.max(8, Math.floor(gridSize * (level <= 5 ? 0.72 : 0.92)))
+  );
+
+  const pickLongSnake = (): {
+    archetype: ArrowArchetype;
+    desiredLen: number;
+    minLen: number;
+  } => {
     const r = rand();
-    const len = Math.min(
+    const minGoal = Math.min(cellsLeft, level <= 2 ? 5 : level <= 5 ? 6 : 8);
+    const desired = Math.min(
       cellsLeft,
-      5 + Math.floor(rand() * Math.max(2, maxLongLen - 4))
+      minGoal + Math.floor(rand() * Math.max(2, capLong - minGoal + 1))
     );
-    if (rules.allowUTurns && r < 0.3) {
-      return { archetype: 'spiral_coil', desiredLen: len };
+    const minLen = level <= 5 ? 3 : fillRatioNow < 0.75 ? 4 : 3;
+
+    if (rules.allowUTurns && r < 0.28) {
+      return { archetype: 'spiral_coil', desiredLen: desired, minLen };
     }
-    if (r < 0.62) {
-      return { archetype: 'zigzag_snake', desiredLen: len };
+    if (r < 0.64) {
+      return { archetype: 'zigzag_snake', desiredLen: desired, minLen };
     }
-    return { archetype: 'winding_pipe', desiredLen: len };
+    if (r < 0.9) {
+      return { archetype: 'winding_pipe', desiredLen: desired, minLen };
+    }
+    // Occasional dramatic long corridor run with a crisp hook, just like top puzzles
+    return {
+      archetype: 'long_corridor',
+      desiredLen: Math.min(cellsLeft, Math.max(6, Math.floor(desired * 0.8))),
+      minLen,
+    };
   };
 
-  const pickMediumBend = (): { archetype: ArrowArchetype; desiredLen: number } => {
+  const pickMediumSnake = (): {
+    archetype: ArrowArchetype;
+    desiredLen: number;
+    minLen: number;
+  } => {
     const r = rand();
-    const len = Math.min(cellsLeft, 3 + Math.floor(rand() * (rules.allowUTurns ? 4 : 2)));
-    if (rules.allowUTurns && r < 0.48) {
-      return { archetype: 'u_hook', desiredLen: Math.max(3, len) };
+    const baseMin = level <= 2 ? 4 : 5;
+    const desired = Math.min(
+      cellsLeft,
+      baseMin + Math.floor(rand() * (rules.allowUTurns ? 7 : 4))
+    );
+    const minLen = level <= 5 ? 3 : fillRatioNow < 0.72 ? 4 : 3;
+    if (rules.allowUTurns && r < 0.45) {
+      return { archetype: 'u_hook', desiredLen: desired, minLen };
     }
-    return { archetype: 's_curve', desiredLen: Math.max(3, len) };
+    if (r < 0.82) {
+      return { archetype: 's_curve', desiredLen: desired, minLen };
+    }
+    return { archetype: 'zigzag_snake', desiredLen: desired, minLen };
   };
 
-  // Early phase: anchor the board with sweeping multi-bend coils, zigzags, and U-hooks
-  if (fillRatioNow < 0.5 && cellsLeft >= 5) {
-    if (longCount < maxLongTarget && (rand() < 0.62 + complexityFactor * 0.16 || longCount === 0)) {
-      return pickComplexLong();
-    }
-    return pickMediumBend();
+  // Early & mid board: overwhelmingly long meandering multi-turn snakes & coils
+  if (fillRatioNow < 0.58 && cellsLeft >= 6) {
+    return rand() < (level <= 2 ? 0.62 : 0.8) ? pickLongSnake() : pickMediumSnake();
   }
 
-  // Budget-aware scheduling so arrow count AND rich bend diversity both thrive
-  if (avgNeeded >= 3.85 && cellsLeft >= 5 && longCount < maxLongTarget) {
-    return pickComplexLong();
+  // Dense mid-late weave: still strongly favor winding 5–18 cell paths
+  if (fillRatioNow < 0.86 && cellsLeft >= 4) {
+    return rand() < 0.56 ? pickLongSnake() : pickMediumSnake();
   }
 
-  // Mid phase: dense weave of snakes, zigzags, U-hooks, S-curves, and tactical 2-cell keys
-  if (fillRatioNow < 0.85 && cellsLeft >= 2) {
-    if (shortCount < Math.floor(placedCount * 0.2) && rand() < 0.48) {
-      return { archetype: 'short_key', desiredLen: 2 };
-    }
-    if (avgNeeded <= 2.25) {
-      return { archetype: 'short_key', desiredLen: 2 };
-    }
-    const r = rand();
-    if (
-      longCount < maxLongTarget &&
-      r < 0.36 + complexityFactor * 0.16 &&
-      cellsLeft >= 5 &&
-      avgNeeded >= 3.05
-    ) {
-      return pickComplexLong();
-    }
-    if ((r < 0.78 || mediumCount < Math.floor(placedCount * 0.32)) && cellsLeft >= 3) {
-      return pickMediumBend();
-    }
-    return { archetype: 'short_key', desiredLen: 2 };
-  }
-
-  // Late phase: tightly pack remaining winding cavities with 3-5 cell hooks or 2-cell keys
-  if (cellsLeft >= 3 && avgNeeded >= 2.55 && rand() < 0.52) {
-    return pickMediumBend();
-  }
+  // Late pocket routing: curvy 3–10 cell snakes before any short fallback
   return {
-    archetype: 'short_key',
-    desiredLen: Math.min(cellsLeft, 2),
+    archetype: rules.allowUTurns && rand() < 0.5 ? 'zigzag_snake' : 's_curve',
+    desiredLen: Math.min(cellsLeft, 4 + Math.floor(rand() * 6)),
+    minLen: 3,
   };
 }
 
@@ -1156,30 +1185,61 @@ function buildBoardAttempt(
   mask: Uint8Array,
   rand: () => number
 ): AttemptMetrics {
-  const { gridSize, playableCells, targetOccupied, complexityFactor, maxOneCell } = targets;
+  const {
+    gridSize,
+    playableCells,
+    targetOccupied,
+    complexityFactor,
+    maxOneCell,
+  } = targets;
   const totalCells = gridSize * gridSize;
 
-  // Flat typed-array grid representation (zero string allocations inside inner search)
+  // Flat typed-array representation with zero Set allocations inside inner search
   const occ = new Int32Array(totalCells).fill(-1);
   const minRayOrder = new Float64Array(totalCells).fill(Infinity);
   const unblockedHotspot = new Uint16Array(totalCells);
+  const usedStamp = new Int32Array(totalCells);
+  let stampId = 0;
+
+  // O(1) swap-remove free list of empty active silhouette cells
+  const freeCells = new Int32Array(playableCells);
+  const freePos = new Int32Array(totalCells).fill(-1);
+  let freeCount = 0;
+  for (let i = 0; i < totalCells; i++) {
+    if (mask[i] === 1) {
+      freePos[i] = freeCount;
+      freeCells[freeCount++] = i;
+    }
+  }
+
   const arrowOrder: number[] = [];
   const arrowHeadIdx: number[] = [];
   const arrowDirIdx: number[] = [];
-  const arrowBlocked = new Uint8Array(totalCells);
+  const arrowBlocked = new Uint8Array(MAX_ARROWS + 8);
   const placed: ArrowTile[] = [];
 
   let occupiedCount = 0;
-  let longCount = 0;
-  let mediumCount = 0;
-  let shortCount = 0;
   let oneCellCount = 0;
 
   const inwardTargetLen = Math.max(2, Math.floor(gridSize * 0.42));
-  const maxGuards = totalCells * 4;
+  const maxGuards = Math.min(3600, playableCells * 3 + 180);
   let guard = 0;
+  let rejectStreak = 0;
+  let hotspotsDirty = true;
+
+  const removeFreeCell = (cellIdx: number) => {
+    const pos = freePos[cellIdx];
+    if (pos < 0) return;
+    freeCount -= 1;
+    const lastIdx = freeCells[freeCount];
+    freeCells[pos] = lastIdx;
+    freePos[lastIdx] = pos;
+    freePos[cellIdx] = -1;
+  };
 
   const refreshUnblockedHotspots = () => {
+    if (!hotspotsDirty) return;
+    hotspotsDirty = false;
     unblockedHotspot.fill(0);
     for (let i = 0; i < placed.length; i++) {
       if (arrowBlocked[i] !== 0) continue;
@@ -1214,10 +1274,6 @@ function buildBoardAttempt(
     }
   };
 
-  /**
-   * Re-normalizes all arrow orders cleanly via topological sort whenever rank intervals get tight,
-   * guaranteeing numerical headroom across even 180+ deeply nested arrows.
-   */
   const rebalanceOrders = () => {
     const n = placed.length;
     if (n === 0) return;
@@ -1252,12 +1308,12 @@ function buildBoardAttempt(
     maxBlockerOrder: number,
     minBlockedRayOrder: number
   ): boolean => {
-    // Safety invariant check: M < m prevents 100% of dependency cycles across arbitrary concave masks
+    if (placed.length >= MAX_ARROWS) return false;
+
     let M = maxBlockerOrder;
     let m = minBlockedRayOrder;
     if (m - M < 1e-4) {
       rebalanceOrders();
-      // Recompute M and m under rebalanced scale
       const head = cells[cells.length - 1];
       const dr = DIR_DR[dIdx];
       const dc = DIR_DC[dIdx];
@@ -1298,7 +1354,9 @@ function buildBoardAttempt(
     arrowDirIdx.push(dIdx);
 
     for (const pt of cells) {
-      occ[pt.r * gridSize + pt.c] = idx;
+      const cellIdx = pt.r * gridSize + pt.c;
+      occ[cellIdx] = idx;
+      removeFreeCell(cellIdx);
     }
     occupiedCount += cells.length;
 
@@ -1315,12 +1373,8 @@ function buildBoardAttempt(
       cc += dc;
     }
 
-    if (cells.length >= 4) longCount += 1;
-    else if (cells.length === 3) mediumCount += 1;
-    else {
-      shortCount += 1;
-      if (cells.length === 1) oneCellCount += 1;
-    }
+    if (cells.length === 1) oneCellCount += 1;
+    hotspotsDirty = true;
 
     placed.push({
       id: `L${level}-A${idx}`,
@@ -1338,48 +1392,56 @@ function buildBoardAttempt(
     pc: number;
     dIdx: number;
     maxBlockerOrder: number;
-    canExtend: boolean;
     score: number;
   }
 
-  // Phase 1: High-speed ranked labyrinth routing strictly inside shape `mask`
-  while (occupiedCount < targetOccupied && guard < maxGuards) {
+  const easyOpening = targets.level <= 5;
+  const blockedThreshold = easyOpening ? 0.36 : 0.16;
+  const sampleBase = gridSize <= 16 ? 999 : gridSize <= 28 ? 84 : 60;
+
+  // Phase 1: Ranked labyrinth routing producing long, multi-turn interlocking snakes inside `mask`
+  while (
+    occupiedCount < targetOccupied &&
+    freeCount > 1 &&
+    placed.length < MAX_ARROWS &&
+    guard < maxGuards
+  ) {
     guard += 1;
     refreshUnblockedHotspots();
 
     const fillRatioNow = occupiedCount / playableCells;
-    const { archetype, desiredLen } = pickArchetypeAndLength(
+    const { archetype, desiredLen, minLen } = pickArchetypeAndLength(
       targets,
       rules,
-      placed.length,
       occupiedCount,
-      longCount,
-      mediumCount,
-      shortCount,
       rand
     );
 
     const candidates: HeadCandidate[] = [];
-    const allowBlockedPoints = fillRatioNow >= 0.4;
+    const allowBlockedPoints = fillRatioNow >= blockedThreshold;
+    const expandedCap = freeCount <= 180 ? freeCount : 150;
+    const scanCount =
+      freeCount <= sampleBase
+        ? freeCount
+        : fillRatioNow >= 0.78 || rejectStreak >= 8
+          ? expandedCap
+          : sampleBase;
 
-    // Collect empty active shape cells and sample up to sampleLimit on huge grids
-    const emptyNow: number[] = [];
-    for (let i = 0; i < totalCells; i++) {
-      if (mask[i] === 1 && occ[i] === -1) emptyNow.push(i);
-    }
-    const sampleLimit = gridSize <= 14 ? emptyNow.length : gridSize <= 22 ? 120 : 100;
-    const scanCount = Math.min(emptyNow.length, sampleLimit);
-    if (emptyNow.length > sampleLimit) {
+    if (scanCount < freeCount) {
+      // Partial Fisher-Yates shuffle on active freeCells subset
       for (let i = 0; i < scanCount; i++) {
-        const swapIdx = i + Math.floor(rand() * (emptyNow.length - i));
-        const tmp = emptyNow[i];
-        emptyNow[i] = emptyNow[swapIdx];
-        emptyNow[swapIdx] = tmp;
+        const swapIdx = i + Math.floor(rand() * (freeCount - i));
+        const a = freeCells[i];
+        const b = freeCells[swapIdx];
+        freeCells[i] = b;
+        freePos[b] = i;
+        freeCells[swapIdx] = a;
+        freePos[a] = swapIdx;
       }
     }
 
     for (let sIdx = 0; sIdx < scanCount; sIdx++) {
-      const headIdx = emptyNow[sIdx];
+      const headIdx = freeCells[sIdx];
       const r = Math.floor(headIdx / gridSize);
       const c = headIdx % gridSize;
       const mHead = minRayOrder[headIdx];
@@ -1395,7 +1457,7 @@ function buildBoardAttempt(
         let rayLen = 0;
         let blockerCount = 0;
 
-        // Ray MUST traverse full board (including masked-out gaps) to catch cross-lobe blockers
+        // Ray scans full board (including masked-out gaps) to catch cross-lobe blockers
         while (rr >= 0 && rr < gridSize && cc >= 0 && cc < gridSize) {
           const o = occ[rr * gridSize + cc];
           if (o !== -1) {
@@ -1413,35 +1475,33 @@ function buildBoardAttempt(
 
         const pr = r - dr;
         const pc = c - dc;
-        let canExtend = false;
-        let hotspotPre = 0;
-        if (pr >= 0 && pr < gridSize && pc >= 0 && pc < gridSize) {
-          const preIdx = pr * gridSize + pc;
-          if (
-            mask[preIdx] === 1 &&
-            occ[preIdx] === -1 &&
-            minRayOrder[preIdx] > maxBlockerOrder + 1e-4
-          ) {
-            canExtend = true;
-            hotspotPre = unblockedHotspot[preIdx];
-          }
+        if (pr < 0 || pr >= gridSize || pc < 0 || pc >= gridSize) continue;
+        const preIdx = pr * gridSize + pc;
+        if (
+          mask[preIdx] !== 1 ||
+          occ[preIdx] !== -1 ||
+          minRayOrder[preIdx] <= maxBlockerOrder + 1e-4
+        ) {
+          continue;
         }
 
-        if (!canExtend) continue;
-
+        const hotspotPre = unblockedHotspot[preIdx];
         const rayScore =
           rayLen === 0
             ? -24
             : rayLen === 1 && fillRatioNow < 0.72
               ? -10
-              : Math.min(gridSize - 1, rayLen) * (fillRatioNow < 0.7 ? 2.4 : 1.1) +
+              : Math.min(gridSize - 1, rayLen) * (fillRatioNow < 0.7 ? 2.2 : 1.0) +
                 (rayLen >= inwardTargetLen ? 4 : 0);
 
         const unblockedBonus =
-          (hotspotHead + hotspotPre) *
-          (archetype === 'short_key' ? 8.0 : 5.0 + complexityFactor * 3.5);
-        // Pointing into an existing earlier arrow adds depth without increasing initialFreeCount
-        const alreadyBlockedBonus = blockerCount > 0 ? 11 + complexityFactor * 6 : 0;
+          (hotspotHead + hotspotPre) * (5.2 + complexityFactor * 3.6);
+        const alreadyBlockedBonus =
+          blockerCount > 0
+            ? easyOpening
+              ? 6
+              : 12 + complexityFactor * 7
+            : 0;
 
         const score =
           rayScore +
@@ -1456,7 +1516,6 @@ function buildBoardAttempt(
           pc,
           dIdx,
           maxBlockerOrder,
-          canExtend: true,
           score,
         });
       }
@@ -1474,19 +1533,17 @@ function buildBoardAttempt(
     const drExit = DIR_DR[start.dIdx];
     const dcExit = DIR_DC[start.dIdx];
     const M = start.maxBlockerOrder;
-    let m = Math.min(
-      minRayOrder[start.hr * gridSize + start.hc],
-      minRayOrder[start.pr * gridSize + start.pc]
-    );
+    const headIdx = start.hr * gridSize + start.hc;
+    const preIdx = start.pr * gridSize + start.pc;
+    let m = Math.min(minRayOrder[headIdx], minRayOrder[preIdx]);
 
     const reversedCells: GridPoint[] = [
       { r: start.hr, c: start.hc },
       { r: start.pr, c: start.pc },
     ];
-    const localUsed = new Set<number>([
-      start.hr * gridSize + start.hc,
-      start.pr * gridSize + start.pc,
-    ]);
+    stampId += 1;
+    usedStamp[headIdx] = stampId;
+    usedStamp[preIdx] = stampId;
 
     let curR = start.pr;
     let curC = start.pc;
@@ -1515,7 +1572,9 @@ function buildBoardAttempt(
         if (nr < 0 || nr >= gridSize || nc < 0 || nc >= gridSize) continue;
 
         const nIdx = nr * gridSize + nc;
-        if (mask[nIdx] !== 1 || occ[nIdx] !== -1 || localUsed.has(nIdx)) continue;
+        if (mask[nIdx] !== 1 || occ[nIdx] !== -1 || usedStamp[nIdx] === stampId) {
+          continue;
+        }
 
         // O(1) check: never step onto own exit ray
         if (
@@ -1525,7 +1584,6 @@ function buildBoardAttempt(
           continue;
         }
 
-        // Preserve strict M < m cycle-free invariant
         const cellMinOrd = minRayOrder[nIdx];
         if (cellMinOrd <= M + 1e-4) continue;
 
@@ -1547,7 +1605,6 @@ function buildBoardAttempt(
           if (!rules.allowUTurns && isUTurn) continue;
         }
 
-        // Hug adjacent occupied cells and silhouette boundaries tightly so curved edges read crisply
         let adjOccupied = 0;
         let onwardOpen = 0;
         for (let ad = 0; ad < 4; ad++) {
@@ -1559,7 +1616,7 @@ function buildBoardAttempt(
             const aIdx = ar * gridSize + ac;
             if (mask[aIdx] === 0) {
               adjOccupied += 0.65;
-            } else if (occ[aIdx] !== -1 || localUsed.has(aIdx)) {
+            } else if (occ[aIdx] !== -1 || usedStamp[aIdx] === stampId) {
               adjOccupied += 1;
             } else if (minRayOrder[aIdx] > M + 1e-4) {
               onwardOpen += 1;
@@ -1572,45 +1629,54 @@ function buildBoardAttempt(
         if (archetype === 'spiral_coil') {
           shapeWeight = !isStraight
             ? lastTurnSign === 0 || turnSign === lastTurnSign
-              ? 4.6
-              : 0.75
+              ? 6.4
+              : 0.7
             : preferTurnFirst
-              ? 0.7
-              : 1.05;
+              ? 0.55
+              : 0.9;
         } else if (archetype === 'zigzag_snake') {
           shapeWeight = !isStraight
             ? lastTurnSign === 0 || turnSign !== lastTurnSign
-              ? 4.8
-              : 0.85
-            : 0.72;
+              ? 6.8
+              : 1.15
+            : 0.52;
         } else if (archetype === 'u_hook') {
           shapeWeight = !isStraight
             ? bendCount < 2 && (lastTurnSign === 0 || turnSign === lastTurnSign)
-              ? 4.4
-              : 0.9
+              ? 5.8
+              : 1.8
             : bendCount >= 2
-              ? 2.2
-              : 0.85;
+              ? 1.55
+              : 0.7;
         } else if (archetype === 's_curve') {
           shapeWeight = !isStraight
             ? bendCount === 0 || !isUTurn
-              ? 3.8
-              : 0.7
-            : 0.95;
+              ? 5.2
+              : 1.1
+            : 0.75;
         } else if (archetype === 'winding_pipe') {
-          shapeWeight = isStraight ? 0.95 : 3.4;
+          shapeWeight = isStraight ? 0.62 : 5.0;
         } else {
-          shapeWeight = isStraight ? 1.15 : 2.1;
+          // long_corridor: crisp long straight spine with occasional right-angle hook
+          shapeWeight =
+            bendCount === 0 && reversedCells.length < 7
+              ? isStraight
+                ? 4.6
+                : 1.3
+              : isStraight
+                ? 1.5
+                : 3.4;
         }
 
         const continuationBonus =
           reversedCells.length + 1 < desiredLen
             ? onwardOpen > 0
-              ? 2.4
-              : -0.75
+              ? 3.2
+              : -1.1
             : 0;
-        const hotspotBonus = unblockedHotspot[nIdx] * (4.2 + complexityFactor * 3.5);
-        const hugBonus = adjOccupied * (1.25 + complexityFactor * 0.65);
+        const hotspotBonus =
+          unblockedHotspot[nIdx] * (4.4 + complexityFactor * 3.5);
+        const hugBonus = adjOccupied * (1.85 + complexityFactor * 0.85);
 
         neighbors.push({
           r: nr,
@@ -1620,19 +1686,25 @@ function buildBoardAttempt(
           isBend: !isStraight,
           turnSign,
           minOrd: cellMinOrd,
-          weight: Math.max(0.15, shapeWeight + continuationBonus + hotspotBonus + hugBonus),
+          weight: Math.max(
+            0.15,
+            shapeWeight + continuationBonus + hotspotBonus + hugBonus
+          ),
         });
       }
 
       if (neighbors.length === 0) break;
 
-      const totalWeight = neighbors.reduce((sum, n) => sum + n.weight, 0);
+      let totalWeight = 0;
+      for (let i = 0; i < neighbors.length; i++) {
+        totalWeight += neighbors[i].weight;
+      }
       let roll = rand() * totalWeight;
       let picked = neighbors[0];
-      for (const n of neighbors) {
-        roll -= n.weight;
+      for (let i = 0; i < neighbors.length; i++) {
+        roll -= neighbors[i].weight;
         if (roll <= 0) {
-          picked = n;
+          picked = neighbors[i];
           break;
         }
       }
@@ -1644,95 +1716,327 @@ function buildBoardAttempt(
 
       if (picked.minOrd < m) m = picked.minOrd;
       reversedCells.push({ r: picked.r, c: picked.c });
-      localUsed.add(picked.r * gridSize + picked.c);
+      usedStamp[picked.r * gridSize + picked.c] = stampId;
       prevDr = picked.dr;
       prevDc = picked.dc;
       curR = picked.r;
       curC = picked.c;
     }
 
-    const cells = reversedCells.reverse();
-    if (!isCleanArrowShape(cells, DIRECTIONS[start.dIdx], gridSize, rules)) {
+    const effectiveMinLen =
+      fillRatioNow < 0.86 && rejectStreak < 32 ? minLen : 3;
+    if (
+      (reversedCells.length < effectiveMinLen ||
+        (reversedCells.length === 3 &&
+          bendCount === 0 &&
+          fillRatioNow < 0.86 &&
+          rejectStreak < 24)) &&
+      rejectStreak < 65
+    ) {
+      rejectStreak += 1;
       continue;
     }
 
-    commitArrow(cells, start.dIdx, M, m);
+    const cells = reversedCells.reverse();
+    if (commitArrow(cells, start.dIdx, M, m)) {
+      rejectStreak = 0;
+    } else {
+      rejectStreak += 1;
+    }
   }
 
-  // Phase 2: Deterministic Pocket-Filler Pass (packs remaining 2-cell corridors inside shape up to 94-97%)
-  if (occupiedCount < targetOccupied) {
-    const emptyIndices: number[] = [];
-    for (let i = 0; i < totalCells; i++) {
-      if (mask[i] === 1 && occ[i] === -1) emptyIndices.push(i);
-    }
-    // Deterministic shuffle
-    for (let i = emptyIndices.length - 1; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      const tmp = emptyIndices[i];
-      emptyIndices[i] = emptyIndices[j];
-      emptyIndices[j] = tmp;
-    }
+  // Phase 2: Winding Cavity-Snake Filler (grows 3–10 cell bent snakes in remaining corridors
+  // instead of flooding the board with short 2-cell straight stubs!)
+  const growWindingFromCell = (
+    hr: number,
+    hc: number,
+    dIdx: number,
+    M: number,
+    mInit: number,
+    maxLen: number
+  ): GridPoint[] | null => {
+    const drExit = DIR_DR[dIdx];
+    const dcExit = DIR_DC[dIdx];
+    const pr = hr - drExit;
+    const pc = hc - dcExit;
+    if (pr < 0 || pr >= gridSize || pc < 0 || pc >= gridSize) return null;
+    const preIdx = pr * gridSize + pc;
+    if (mask[preIdx] !== 1 || occ[preIdx] !== -1) return null;
+    if (minRayOrder[preIdx] <= M + 1e-4) return null;
 
-    for (const hrIdx of emptyIndices) {
-      if (occupiedCount >= targetOccupied) break;
-      if (occ[hrIdx] !== -1) continue;
-      const hr = Math.floor(hrIdx / gridSize);
-      const hc = hrIdx % gridSize;
+    const headIdx = hr * gridSize + hc;
+    let m = Math.min(mInit, minRayOrder[preIdx]);
+    const rev: GridPoint[] = [
+      { r: hr, c: hc },
+      { r: pr, c: pc },
+    ];
+    stampId += 1;
+    usedStamp[headIdx] = stampId;
+    usedStamp[preIdx] = stampId;
 
-      let bestFill: {
-        cells: GridPoint[];
-        dIdx: number;
-        M: number;
-        m: number;
-        score: number;
-      } | null = null;
+    let curR = pr;
+    let curC = pc;
+    let prevDr = pr - hr;
+    let prevDc = pc - hc;
+    let bendCount = 0;
+    let lastTurnSign = 0;
 
-      for (let dIdx = 0; dIdx < 4; dIdx++) {
-        const dr = DIR_DR[dIdx];
-        const dc = DIR_DC[dIdx];
-        const pr = hr - dr;
-        const pc = hc - dc;
-        if (pr < 0 || pr >= gridSize || pc < 0 || pc >= gridSize) continue;
-        const prIdx = pr * gridSize + pc;
-        if (mask[prIdx] !== 1 || occ[prIdx] !== -1) continue;
+    while (rev.length < maxLen) {
+      let bestR = -1;
+      let bestC = -1;
+      let bestDr = 0;
+      let bestDc = 0;
+      let bestBend = false;
+      let bestTurn = 0;
+      let bestOrd = Infinity;
+      let bestScore = -1e9;
 
-        let rr = hr + dr;
-        let cc = hc + dc;
-        let M = -Infinity;
-        while (rr >= 0 && rr < gridSize && cc >= 0 && cc < gridSize) {
-          const o = occ[rr * gridSize + cc];
-          if (o !== -1 && arrowOrder[o] > M) M = arrowOrder[o];
-          rr += dr;
-          cc += dc;
+      for (let nd = 0; nd < 4; nd++) {
+        const dr = DIR_DR[nd];
+        const dc = DIR_DC[nd];
+        const nr = curR + dr;
+        const nc = curC + dc;
+        if (nr < 0 || nr >= gridSize || nc < 0 || nc >= gridSize) continue;
+        const nIdx = nr * gridSize + nc;
+        if (mask[nIdx] !== 1 || occ[nIdx] !== -1 || usedStamp[nIdx] === stampId) {
+          continue;
+        }
+        if (
+          (nr - hr) * dcExit === (nc - hc) * drExit &&
+          (nr - hr) * drExit + (nc - hc) * dcExit > 0
+        ) {
+          continue;
+        }
+        const ord = minRayOrder[nIdx];
+        if (ord <= M + 1e-4) continue;
+        if (!rules.allowUTurns && -dr * drExit + -dc * dcExit < 0) continue;
+
+        const isStraight = dr === prevDr && dc === prevDc;
+        if (dr === -prevDr && dc === -prevDc) continue;
+
+        let turnSign = 0;
+        if (!isStraight) {
+          if (bendCount >= rules.maxBends) continue;
+          turnSign = Math.sign(prevDr * dc - prevDc * dr);
+          if (turnSign === 0) continue;
+          if (!rules.allowUTurns && bendCount >= 1 && turnSign === lastTurnSign) {
+            continue;
+          }
         }
 
-        const m = Math.min(minRayOrder[hrIdx], minRayOrder[prIdx]);
-        if (m <= M + 1e-4) continue;
-
-        const score = (M > -Infinity ? 10 : 0) + rand() * 2;
-        if (!bestFill || score > bestFill.score) {
-          bestFill = {
-            cells: [
-              { r: pr, c: pc },
-              { r: hr, c: hc },
-            ],
-            dIdx,
-            M,
-            m,
-            score,
-          };
+        const sc = (isStraight ? 0.8 : 4.2) + rand() * 1.4;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestR = nr;
+          bestC = nc;
+          bestDr = dr;
+          bestDc = dc;
+          bestBend = !isStraight;
+          bestTurn = turnSign;
+          bestOrd = ord;
         }
       }
 
-      if (bestFill) {
-        commitArrow(bestFill.cells, bestFill.dIdx, bestFill.M, bestFill.m);
+      if (bestR === -1) break;
+      if (bestBend) {
+        bendCount += 1;
+        lastTurnSign = bestTurn;
+      }
+      if (bestOrd < m) m = bestOrd;
+      rev.push({ r: bestR, c: bestC });
+      usedStamp[bestR * gridSize + bestC] = stampId;
+      prevDr = bestDr;
+      prevDc = bestDc;
+      curR = bestR;
+      curC = bestC;
+    }
+
+    return rev.reverse();
+  };
+
+  if (occupiedCount < targetOccupied && placed.length < MAX_ARROWS && freeCount > 0) {
+    // First pass of Phase 2: strictly grow >= 3-cell winding snakes inside leftover pockets
+    for (const minFillLen of [3, 2]) {
+      for (
+        let pass = 0;
+        pass < 2 && occupiedCount < targetOccupied && placed.length < MAX_ARROWS;
+        pass++
+      ) {
+        const snapshot = Array.from(freeCells.subarray(0, freeCount));
+        for (let i = snapshot.length - 1; i > 0; i--) {
+          const j = Math.floor(rand() * (i + 1));
+          const tmp = snapshot[i];
+          snapshot[i] = snapshot[j];
+          snapshot[j] = tmp;
+        }
+        let addedInPass = 0;
+
+        for (const hrIdx of snapshot) {
+          if (occupiedCount >= targetOccupied || placed.length >= MAX_ARROWS) break;
+          if (occ[hrIdx] !== -1) continue;
+          const hr = Math.floor(hrIdx / gridSize);
+          const hc = hrIdx % gridSize;
+
+          let bestFill: {
+            cells: GridPoint[];
+            dIdx: number;
+            M: number;
+            m: number;
+            score: number;
+          } | null = null;
+
+          for (let dIdx = 0; dIdx < 4; dIdx++) {
+            const dr = DIR_DR[dIdx];
+            const dc = DIR_DC[dIdx];
+            let rr = hr + dr;
+            let cc = hc + dc;
+            let M = -Infinity;
+            while (rr >= 0 && rr < gridSize && cc >= 0 && cc < gridSize) {
+              const o = occ[rr * gridSize + cc];
+              if (o !== -1 && arrowOrder[o] > M) M = arrowOrder[o];
+              rr += dr;
+              cc += dc;
+            }
+            const mHead = minRayOrder[hrIdx];
+            if (mHead <= M + 1e-4) continue;
+
+            const grown = growWindingFromCell(hr, hc, dIdx, M, mHead, 10);
+            if (!grown || grown.length < minFillLen) continue;
+
+            let mFinal = mHead;
+            for (const pt of grown) {
+              const ord = minRayOrder[pt.r * gridSize + pt.c];
+              if (ord < mFinal) mFinal = ord;
+            }
+            if (mFinal <= M + 1e-4) continue;
+
+            const score = grown.length * 10 + (M > -Infinity ? 6 : 0) + rand() * 2;
+            if (!bestFill || score > bestFill.score) {
+              bestFill = { cells: grown, dIdx, M, m: mFinal, score };
+            }
+          }
+
+          if (
+            bestFill &&
+            commitArrow(bestFill.cells, bestFill.dIdx, bestFill.M, bestFill.m)
+          ) {
+            addedInPass += 1;
+          }
+        }
+
+        if (addedInPass === 0) break;
+      }
+
+      // Phase 2.5: Fast O(1) Zero-deadlock Tail Extension — absorb lonely empty pockets
+      // directly into neighboring arrows' tails BEFORE resorting to 2-cell fallback stubs!
+      if (freeCount > 0 && occupiedCount < targetOccupied) {
+        let extended = true;
+        let extPass = 0;
+        while (extended && extPass < 4 && freeCount > 0) {
+          extended = false;
+          extPass += 1;
+          const snapshot = Array.from(freeCells.subarray(0, freeCount));
+          for (const pIdx of snapshot) {
+            if (occ[pIdx] !== -1 || mask[pIdx] !== 1) continue;
+            const pr = Math.floor(pIdx / gridSize);
+            const pc = pIdx % gridSize;
+            const pMinRayOrd = minRayOrder[pIdx];
+
+            let bestArrowIdx = -1;
+            let bestLen = Infinity;
+
+            for (let d = 0; d < 4; d++) {
+              const nr = pr + DIR_DR[d];
+              const nc = pc + DIR_DC[d];
+              if (nr < 0 || nr >= gridSize || nc < 0 || nc >= gridSize) continue;
+              const aIdx = occ[nr * gridSize + nc];
+              if (aIdx === -1) continue;
+              const arrow = placed[aIdx];
+              const tail = arrow.cells[0];
+              if (tail.r !== nr || tail.c !== nc) continue;
+
+              // Safety guarantee: every ray crossing `p` escapes strictly AFTER `arrow`
+              if (pMinRayOrd <= arrowOrder[aIdx] + 1e-4) continue;
+
+              const hDir = arrowDirIdx[aIdx];
+              const hdr = DIR_DR[hDir];
+              const hdc = DIR_DC[hDir];
+              const head = arrow.cells[arrow.cells.length - 1];
+              // Cannot step onto arrow's own exit ray
+              if (
+                (pr - head.r) * hdc === (pc - head.c) * hdr &&
+                (pr - head.r) * hdr + (pc - head.c) * hdc > 0
+              ) {
+                continue;
+              }
+
+              // Fast O(len) turn/UTurn legality check (no Set/string allocations!)
+              const newDr = tail.r - pr;
+              const newDc = tail.c - pc;
+              if (!rules.allowUTurns && newDr * hdr + newDc * hdc < 0) continue;
+
+              let bends = 0;
+              let prevDr = newDr;
+              let prevDc = newDc;
+              let lastTurnSign = 0;
+              let legal = true;
+              for (let k = 1; k < arrow.cells.length; k++) {
+                const dr = arrow.cells[k].r - arrow.cells[k - 1].r;
+                const dc = arrow.cells[k].c - arrow.cells[k - 1].c;
+                if (dr !== prevDr || dc !== prevDc) {
+                  bends += 1;
+                  if (bends > rules.maxBends) {
+                    legal = false;
+                    break;
+                  }
+                  const ts = Math.sign(prevDr * dc - prevDc * dr);
+                  if (ts === 0 || (!rules.allowUTurns && bends === 2 && ts === lastTurnSign)) {
+                    legal = false;
+                    break;
+                  }
+                  lastTurnSign = ts;
+                }
+                prevDr = dr;
+                prevDc = dc;
+              }
+              if (!legal) continue;
+
+              // Prefer extending shorter arrows first to eliminate tiny stubs!
+              if (arrow.cells.length < bestLen) {
+                bestLen = arrow.cells.length;
+                bestArrowIdx = aIdx;
+              }
+            }
+
+            if (bestArrowIdx !== -1) {
+              const targetArrow = placed[bestArrowIdx];
+              targetArrow.cells.unshift({ r: pr, c: pc });
+              occ[pIdx] = bestArrowIdx;
+              removeFreeCell(pIdx);
+              occupiedCount += 1;
+              extended = true;
+            }
+          }
+        }
       }
     }
 
-    // Rare 1-cell cap pocket fill only on large boards if still below target
-    if (occupiedCount < targetOccupied && oneCellCount < maxOneCell) {
-      for (const hrIdx of emptyIndices) {
-        if (occupiedCount >= targetOccupied || oneCellCount >= maxOneCell) break;
+    // Ultra-rare 1-cell cap fill only for unreachable holes on curved silhouettes
+    if (
+      occupiedCount < targetOccupied &&
+      oneCellCount < maxOneCell &&
+      placed.length < MAX_ARROWS &&
+      freeCount > 0
+    ) {
+      const snapshot = Array.from(freeCells.subarray(0, freeCount));
+      for (const hrIdx of snapshot) {
+        if (
+          occupiedCount >= targetOccupied ||
+          oneCellCount >= maxOneCell ||
+          placed.length >= MAX_ARROWS
+        ) {
+          break;
+        }
         if (occ[hrIdx] !== -1) continue;
         const hr = Math.floor(hrIdx / gridSize);
         const hc = hrIdx % gridSize;
@@ -1770,7 +2074,6 @@ function scoreAttempt(
   targets: LevelProgressionTargets
 ): number {
   const {
-    gridSize,
     complexityFactor,
     targetOccupied,
     targetArrows,
@@ -1778,67 +2081,56 @@ function scoreAttempt(
     maxOneCell,
   } = targets;
 
+  const arrowCount = Math.max(1, attempt.arrows.length);
+  const avgLen = attempt.occupiedCount / arrowCount;
   const occDeficit = Math.max(0, targetOccupied - attempt.occupiedCount);
   const arrowDeficit = Math.max(0, targetArrows - attempt.arrows.length);
-  const arrowDelta = Math.abs(attempt.arrows.length - targetArrows);
 
-  const hasLong = attempt.longPipeCount >= Math.max(2, Math.floor(gridSize * 0.4)) ? 1 : 0;
-  const hasMedium = attempt.mediumCurveCount >= Math.max(2, Math.floor(gridSize * 0.4)) ? 1 : 0;
-  const hasShort = attempt.shortKeyCount >= Math.max(2, Math.floor(gridSize * 0.4)) ? 1 : 0;
-  const diversityBonus = (hasLong + hasMedium + hasShort) * 35;
-
-  const oneCellPenalty = Math.max(0, attempt.oneCellCount - maxOneCell) * 60;
+  // Strongly penalize tiny 1-cell & 2-cell short straight stubs (matching rich labyrinth puzzles)
+  const oneCellPenalty = Math.max(0, attempt.oneCellCount - maxOneCell) * 140;
+  const shortRatio = attempt.shortKeyCount / arrowCount;
+  const shortStubPenalty = Math.max(0, shortRatio - 0.14) * arrowCount * 42;
 
   const densityScore =
-    attempt.occupiedCount * 9 -
-    occDeficit * 32 -
-    arrowDeficit * 26 -
-    arrowDelta * 10 -
-    oneCellPenalty +
-    attempt.longPipeCount * (14 + complexityFactor * 10) +
-    attempt.mediumCurveCount * 7 +
-    attempt.multiBendCount * (9 + complexityFactor * 8) +
-    attempt.deepBendCount * (15 + complexityFactor * 12) +
-    attempt.totalBends * (4.5 + complexityFactor * 5.5) +
-    diversityBonus;
+    attempt.occupiedCount * 14 -
+    occDeficit * 44 -
+    arrowDeficit * 18 -
+    oneCellPenalty -
+    shortStubPenalty +
+    avgLen * 120 +
+    attempt.longPipeCount * (28 + complexityFactor * 16) +
+    attempt.mediumCurveCount * 10 +
+    attempt.multiBendCount * (22 + complexityFactor * 14) +
+    attempt.deepBendCount * (34 + complexityFactor * 22) +
+    attempt.totalBends * (9 + complexityFactor * 8);
 
   const excessFree = Math.max(0, attempt.initialFreeCount - idealInitFree);
   const interlockScore =
-    attempt.waveCount * (32 + complexityFactor * 36) -
-    excessFree * (28 + complexityFactor * 30);
+    targets.level <= 5
+      ? attempt.waveCount * 20 + Math.min(attempt.initialFreeCount, idealInitFree) * 18
+      : attempt.waveCount * (34 + complexityFactor * 38) -
+        excessFree * (22 + complexityFactor * 24);
 
   return densityScore + interlockScore;
 }
 
 /**
- * Generates a deterministic, progressive, shaped, guaranteed-solvable infinite-level puzzle seeded strictly by `level`.
- * - Features classic geometric shapes (square, horizontal/vertical rectangles, diamond, triangle, circle, hexagon, cross),
- *   fruit/nature silhouettes (leaf, apple, pear, strawberry, cherry, pineapple, heart), and procedural random shapes.
- * - Shapes recur naturally at organic ~8–25 level intervals without back-to-back repeats.
+ * Generates a deterministic, densely packed, shaped, guaranteed-solvable puzzle seeded strictly by `level`.
+ * - Lv 1–5: Easy difficulty, yet full and balanced silhouettes (24–52 arrows).
+ * - Lv 6–15: Immediate full-board ramp reaching 100+ arrows cleanly (Lv 13 ≈ 128–161 arrows).
+ * - Lv 16+: Always > 100 arrows, varying deterministically within ~118–282 arrows (hard cap <= 290).
  */
 export function generateLevel(level: number): GeneratedLevel {
   const safeLevel = Math.max(1, Math.floor(level));
   const shape = getShapeForLevel(safeLevel);
-  let gridSize = getGridSizeForLevel(safeLevel);
-  let { mask, playableCells } = buildShapeMask(safeLevel, shape, gridSize);
+  const rawTargetArrows = getTargetArrowCountForLevel(safeLevel);
+  const { gridSize, mask, playableCells } = solveGridAndMask(
+    safeLevel,
+    shape,
+    rawTargetArrows
+  );
 
-  // Give sparse/curvy silhouettes (+2 grid steps, capped at 32) so stems & curves stay sharp and arrow counts stay rich
-  if (
-    shape !== 'square' &&
-    gridSize >= 8 &&
-    playableCells / (gridSize * gridSize) < 0.64 &&
-    gridSize < MAX_GRID_SIZE
-  ) {
-    const bumpedGridSize = Math.min(MAX_GRID_SIZE, gridSize + 2);
-    const bumped = buildShapeMask(safeLevel, shape, bumpedGridSize);
-    if (bumped.playableCells > playableCells) {
-      gridSize = bumpedGridSize;
-      mask = bumped.mask;
-      playableCells = bumped.playableCells;
-    }
-  }
-
-  const targets = getLevelTargets(safeLevel, gridSize, playableCells);
+  const targets = getLevelTargets(safeLevel, gridSize, playableCells, rawTargetArrows);
   const difficulty = getLevelDifficulty(safeLevel);
   const rules = getShapeRulesForLevel(safeLevel);
 
@@ -1847,13 +2139,14 @@ export function generateLevel(level: number): GeneratedLevel {
   let bestScore = scoreAttempt(best, targets);
 
   const attemptCount =
-    targets.gridSize <= 10
-      ? 12
-      : targets.gridSize <= 16
-        ? 7
-        : targets.gridSize <= 24
-          ? 4
-          : 3;
+    targets.gridSize <= 12
+      ? 4
+      : targets.gridSize <= 20
+        ? 3
+        : targets.gridSize <= 32
+          ? 2
+          : 1;
+
   for (let attempt = 1; attempt < attemptCount; attempt++) {
     const candidate = buildBoardAttempt(
       safeLevel,
@@ -1875,5 +2168,6 @@ export function generateLevel(level: number): GeneratedLevel {
     difficulty,
     shape,
     arrows: best.arrows,
+    shapeMask: mask,
   };
 }

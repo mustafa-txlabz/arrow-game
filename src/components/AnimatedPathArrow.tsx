@@ -12,6 +12,7 @@ interface AnimatedPathArrowProps {
   arrowTipScale: number;
   baseStrokeColor: string;
   isHinted: boolean;
+  isFocused?: boolean;
   onTap: (arrow: ArrowTile) => void;
   onEscapeComplete: (id: string) => void;
   onBlockedComplete: (id: string) => void;
@@ -23,7 +24,7 @@ const ACTIVE_BLUE = '#2589FF';
 
 /**
  * Renders a meandering/bent SVG path arrow with 60fps flow-along-track animation.
- * - Escaping: entire connected body flows deliberately (~470-600ms) around its bends and exits.
+ * - Escaping: entire connected body glides smoothly (~270-380ms) around its bends and exits.
  * - Blocked: slides across empty space to hit the blocker, turns permanently red, and rebounds.
  * - Penalty shake: subtle mini-shake in place when tapping an already-blocked red arrow.
  */
@@ -34,6 +35,7 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
   arrowTipScale,
   baseStrokeColor,
   isHinted,
+  isFocused = false,
   onTap,
   onEscapeComplete,
   onBlockedComplete,
@@ -62,10 +64,10 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
     onPenaltyCompleteRef.current = onPenaltyComplete;
   }, [onEscapeComplete, onBlockedComplete, onPenaltyComplete]);
 
-  // Persistent red takes precedence over base color
+  // Persistent red takes precedence over blue hint/focus highlights
   const restColor = arrow.isBlocked
     ? BLOCKED_RED
-    : isHinted
+    : isHinted || isFocused
       ? ACTIVE_BLUE
       : baseStrokeColor;
 
@@ -77,11 +79,11 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
     }
   };
 
-  const applySlice = (offsetPx: number, opacity: number) => {
+  const applySlice = (offsetPx: number, opacity: number, updateHit = true) => {
     const slice = sliceArrowGeometry(geom, offsetPx);
     if (haloRef.current) haloRef.current.setAttribute('d', slice.d);
     if (stemRef.current) stemRef.current.setAttribute('d', slice.d);
-    if (hitRef.current) hitRef.current.setAttribute('d', slice.d);
+    if (updateHit && hitRef.current) hitRef.current.setAttribute('d', slice.d);
     if (headRef.current) {
       headRef.current.setAttribute(
         'transform',
@@ -91,7 +93,7 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
       );
     }
     if (groupRef.current) {
-      groupRef.current.style.opacity = String(opacity);
+      groupRef.current.style.opacity = opacity.toFixed(3);
     }
   };
 
@@ -113,16 +115,19 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
 
     if (arrow.state === 'escaping') {
       applyColor(arrow.isBlocked ? BLOCKED_RED : ACTIVE_BLUE);
-      const travelDist = geom.bodyLen + 560;
-      const duration = Math.min(600, Math.max(470, 440 + geom.bodyLen * 0.45));
+      const travelDist = geom.bodyLen + 430;
+      const duration = Math.min(380, Math.max(270, 235 + geom.bodyLen * 0.25));
 
       const tick = (now: number) => {
         const rawT = Math.min(1, (now - startTime) / duration);
-        const eased = 0.35 * rawT + 0.65 * Math.pow(rawT, 1.75);
+        // Smooth progressive ease-in with a responsive initial launch (no abrupt snap)
+        const eased = 0.15 * rawT + 0.85 * rawT * rawT * (1.55 - 0.55 * rawT);
         const offsetPx = travelDist * eased;
-        const opacity = rawT > 0.76 ? Math.max(0, 1 - (rawT - 0.76) / 0.24) : 1;
+        // Smoothstep fade as the tail clears the board edge
+        const fadeT = rawT > 0.72 ? (rawT - 0.72) / 0.28 : 0;
+        const opacity = 1 - fadeT * fadeT * (3 - 2 * fadeT);
 
-        applySlice(offsetPx, opacity);
+        applySlice(offsetPx, opacity, false);
 
         if (rawT < 1) {
           rafId = requestAnimationFrame(tick);
@@ -221,12 +226,12 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
   return (
     <g
       ref={groupRef}
-      filter={
-        isHinted || (arrow.state === 'escaping' && !arrow.isBlocked)
-          ? 'url(#hint-glow)'
-          : undefined
+      filter={isHinted && arrow.state === 'idle' ? 'url(#hint-glow)' : undefined}
+      className={
+        arrow.state === 'idle'
+          ? 'cursor-pointer transition-transform duration-100'
+          : 'cursor-pointer'
       }
-      className="cursor-pointer transition-transform duration-100"
       style={{
         transformOrigin: `${geom.restHead.x}px ${geom.restHead.y}px`,
       }}
@@ -247,6 +252,19 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
       }}
       onClick={() => onTap(arrow)}
     >
+      {/* Subtle electric-blue focus/preview halo for dense-board precision assist */}
+      {isFocused && arrow.state === 'idle' && (
+        <path
+          d={geom.restD}
+          fill="none"
+          stroke={arrow.isBlocked ? 'rgba(239, 68, 68, 0.22)' : 'rgba(37, 137, 255, 0.26)'}
+          strokeWidth={strokeWidth + Math.max(4.5, strokeWidth * 1.9)}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="pointer-events-none"
+        />
+      )}
+
       {/* Crisp white backing halo so crossing dots never clutter the line */}
       <path
         ref={haloRef}
@@ -284,7 +302,7 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
           d="M 6 0 L -5.5 -5.8 L -3.5 0 L -5.5 5.8 Z"
           fill={restColor}
           stroke={restColor}
-          strokeWidth={1.2}
+          strokeWidth={Math.max(0.35, 1.15 * arrowTipScale)}
           strokeLinejoin="round"
         />
       </g>

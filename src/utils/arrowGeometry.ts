@@ -1,4 +1,4 @@
-import type { Direction, GridPoint } from '../types/game';
+import type { ArrowTile, Direction, GridPoint } from '../types/game';
 
 export const BOARD_VIEWBOX = 360;
 export const BOARD_PAD = 16;
@@ -40,11 +40,17 @@ export function buildHeadPathString(
   return `M ${p0x} ${p0y} L ${p1x} ${p1y} L ${p2x} ${p2y} L ${p3x} ${p3y} Z`;
 }
 
-export function buildGridDotsPath(gridSize: number, cellStep: number): string {
+export function buildGridDotsPath(
+  gridSize: number,
+  cellStep: number,
+  shapeMask?: Uint8Array
+): string {
   const parts: string[] = [];
   for (let r = 0; r < gridSize; r++) {
     const y = (BOARD_PAD + r * cellStep + cellStep * 0.5).toFixed(2);
+    const rowOff = r * gridSize;
     for (let c = 0; c < gridSize; c++) {
+      if (shapeMask && shapeMask[rowOff + c] !== 1) continue;
       const x = (BOARD_PAD + c * cellStep + cellStep * 0.5).toFixed(2);
       parts.push(`M ${x} ${y} h 0.01`);
     }
@@ -300,3 +306,142 @@ export function sliceArrowGeometry(
     headAngle: headPt.angle,
   };
 }
+
+export interface ArrowHitResult {
+  arrow: ArrowTile;
+  dist: number;
+  point: Point2D;
+}
+
+/**
+ * Exact point-to-polyline hit-tester tuned for dense zoomed-out boards.
+ * Computes perpendicular distance to every segment (and head offset), and when
+ * `denseAssisted` is true and a tap lands ambiguously between two adjacent arrows,
+ * breaks the thumb-edge tie in favor of a clear/escapable arrow so players don't
+ * suffer unfair accidental mis-taps on 30–44×44 grids.
+ */
+export function findNearestArrowAtBoardPoint(
+  arrows: ArrowTile[],
+  vx: number,
+  vy: number,
+  cellStep: number,
+  maxRadiusBoard: number,
+  isClearFn?: (arrow: ArrowTile) => boolean,
+  denseAssisted = false
+): ArrowHitResult | null {
+  const maxRadSq = maxRadiusBoard * maxRadiusBoard;
+  const halfCell = cellStep * 0.5;
+  const tieBand = denseAssisted
+    ? Math.min(cellStep * 0.58, maxRadiusBoard * 0.62)
+    : 0;
+  const directHitThreshold = cellStep * 0.22;
+
+  let bestArrow: ArrowTile | null = null;
+  let bestDistSq = maxRadSq;
+  let bestClear = false;
+  let bestPx = vx;
+  let bestPy = vy;
+
+  let bestClearArrow: ArrowTile | null = null;
+  let bestClearDistSq = maxRadSq;
+  let bestClearPx = vx;
+  let bestClearPy = vy;
+
+  for (let i = 0; i < arrows.length; i++) {
+    const a = arrows[i];
+    if (a.state !== 'idle') continue;
+    const cells = a.cells;
+    const len = cells.length;
+    if (len === 0) continue;
+
+    let minSq = Infinity;
+    let closeX = vx;
+    let closeY = vy;
+
+    if (len === 1) {
+      const cx = BOARD_PAD + cells[0].c * cellStep + halfCell;
+      const cy = BOARD_PAD + cells[0].r * cellStep + halfCell;
+      const dx = vx - cx;
+      const dy = vy - cy;
+      minSq = dx * dx + dy * dy;
+      closeX = cx;
+      closeY = cy;
+    } else {
+      for (let j = 0; j < len - 1; j++) {
+        const p0 = cells[j];
+        const p1 = cells[j + 1];
+        const ax = BOARD_PAD + p0.c * cellStep + halfCell;
+        const ay = BOARD_PAD + p0.r * cellStep + halfCell;
+        const bx = BOARD_PAD + p1.c * cellStep + halfCell;
+        const by = BOARD_PAD + p1.r * cellStep + halfCell;
+
+        const segDx = bx - ax;
+        const segDy = by - ay;
+        const segLenSq = segDx * segDx + segDy * segDy;
+        const t =
+          segLenSq > 0
+            ? Math.max(0, Math.min(1, ((vx - ax) * segDx + (vy - ay) * segDy) / segLenSq))
+            : 0;
+        const px = ax + segDx * t;
+        const py = ay + segDy * t;
+        const dx = vx - px;
+        const dy = vy - py;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < minSq) {
+          minSq = dSq;
+          closeX = px;
+          closeY = py;
+        }
+      }
+    }
+
+    if (minSq >= maxRadSq) continue;
+
+    const clear = isClearFn ? isClearFn(a) : false;
+
+    if (minSq < bestDistSq) {
+      bestDistSq = minSq;
+      bestArrow = a;
+      bestClear = clear;
+      bestPx = closeX;
+      bestPy = closeY;
+    }
+
+    if (denseAssisted && clear && minSq < bestClearDistSq) {
+      bestClearDistSq = minSq;
+      bestClearArrow = a;
+      bestClearPx = closeX;
+      bestClearPy = closeY;
+    }
+  }
+
+  if (!bestArrow) return null;
+
+  const bestDist = Math.sqrt(bestDistSq);
+
+  // On dense zoomed-out boards, if tap lands ambiguously near the border between
+  // a blocked arrow and an escapable neighbor, gently favor the escapable arrow
+  if (
+    denseAssisted &&
+    !bestClear &&
+    bestClearArrow &&
+    bestDist > directHitThreshold
+  ) {
+    const clearDist = Math.sqrt(bestClearDistSq);
+    const deltaAllowance = bestArrow.isBlocked ? tieBand * 1.15 : tieBand;
+    if (clearDist - bestDist <= deltaAllowance) {
+      return {
+        arrow: bestClearArrow,
+        dist: clearDist,
+        point: { x: bestClearPx, y: bestClearPy },
+      };
+    }
+  }
+
+  return {
+    arrow: bestArrow,
+    dist: bestDist,
+    point: { x: bestPx, y: bestPy },
+  };
+}
+

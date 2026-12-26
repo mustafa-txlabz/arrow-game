@@ -106,11 +106,11 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
     [id]
   );
 
-  const travelDist = geom.bodyLen + 560;
+  const travelDist = geom.bodyLen + 430;
   const peakBump = bumpDistancePx ?? Math.max(24, cellStep * 0.65);
   const duration =
     mode === 'escaping'
-      ? Math.min(340, Math.max(220, 190 + geom.bodyLen * 0.24))
+      ? Math.min(270, Math.max(175, 145 + geom.bodyLen * 0.18))
       : mode === 'blocked'
         ? (bumpDurationMs ?? 300)
         : 190;
@@ -142,9 +142,12 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
     let color = restColor;
 
     if (mode === 'escaping') {
-      const eased = 0.35 * t + 0.65 * Math.pow(t, 1.75);
+      // Smooth progressive ease-in with a responsive initial launch (no abrupt snap)
+      const eased = 0.15 * t + 0.85 * t * t * (1.55 - 0.55 * t);
       offsetPx = travelDist * eased;
-      opacity = t > 0.78 ? Math.max(0, 1 - (t - 0.78) / 0.22) : 1;
+      // Smoothstep fade as the tail clears the board edge
+      const fadeT = t > 0.72 ? (t - 0.72) / 0.28 : 0;
+      opacity = 1 - fadeT * fadeT * (3 - 2 * fadeT);
       color = escapeColor;
     } else if (mode === 'blocked') {
       const hitFraction = 0.34;
@@ -226,7 +229,7 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
   });
 
   const haloWidth = strokeWidth + Math.min(4.0, strokeWidth * 0.95);
-  const headStrokeWidth = Math.max(0.45, 1.2 * arrowTipScale);
+  const headStrokeWidth = Math.max(0.35, 1.15 * arrowTipScale);
 
   return (
     <Group>

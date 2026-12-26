@@ -50,6 +50,8 @@ export interface GeneratedLevel {
   difficulty: Difficulty;
   shape: PuzzleShape;
   arrows: ArrowTile[];
+  /** Flat gridSize*gridSize mask (1 = inside shape silhouette, 0 = outside) */
+  shapeMask?: Uint8Array;
 }
 
 export interface GameSettings {

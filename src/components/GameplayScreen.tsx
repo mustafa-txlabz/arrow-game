@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Settings,
   Video,
+  ZoomIn,
 } from 'lucide-react';
 import type { AdPlacement, ArrowTile, GridPoint } from '../types/game';
 import {
@@ -16,6 +17,7 @@ import {
   BOARD_VIEWBOX,
   buildGridDotsPath,
   cellCenter,
+  findNearestArrowAtBoardPoint,
 } from '../utils/arrowGeometry';
 import {
   buildOccupancyGrid,
@@ -72,6 +74,12 @@ export function GameplayScreen({
   const [heartsShakeKey, setHeartsShakeKey] = useState<number>(0);
   const [statusModal, setStatusModal] = useState<'none' | 'cleared' | 'failed'>('none');
   const [isZoomed, setIsZoomed] = useState<boolean>(false);
+  const [focusedArrowId, setFocusedArrowId] = useState<string | null>(null);
+  const [tapPulse, setTapPulse] = useState<{
+    key: number;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const timersRef = useRef<number[]>([]);
   const livesRef = useRef<number>(MAX_LIVES);
@@ -83,6 +91,14 @@ export function GameplayScreen({
   const escapingIdsRef = useRef<Set<string>>(new Set());
   const isAutoEscapingRef = useRef<boolean>(false);
   const autoEscapeSeqRef = useRef<number>(0);
+  const holdTimerRef = useRef<number>(0);
+  const isPrecisionPreviewRef = useRef<boolean>(false);
+  const lastEmptyTapRef = useRef<{ time: number; x: number; y: number }>({
+    time: 0,
+    x: 0,
+    y: 0,
+  });
+  const suppressSvgClickUntilRef = useRef<number>(0);
 
   // Direct SVG viewBox camera refs (zero CSS bitmap scaling)
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -280,6 +296,10 @@ export function GameplayScreen({
 
   const clearScheduledTimeouts = () => {
     autoEscapeSeqRef.current += 1;
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = 0;
+    }
     for (const id of timersRef.current) {
       window.clearTimeout(id);
     }
@@ -291,11 +311,14 @@ export function GameplayScreen({
     occGridRef.current = buildOccupancyGrid(generated.arrows, generated.gridSize);
     escapingIdsRef.current.clear();
     isAutoEscapingRef.current = false;
+    isPrecisionPreviewRef.current = false;
     arrowsRef.current = generated.arrows;
     setArrows(generated.arrows);
     setLives(MAX_LIVES);
     livesRef.current = MAX_LIVES;
     setHintTargetId(null);
+    setFocusedArrowId(null);
+    setTapPulse(null);
     setImpactFlash(null);
     setCelebrating(false);
     setHeartsShakeKey(0);
@@ -343,13 +366,13 @@ export function GameplayScreen({
   );
 
   const cellStep = (BOARD_VIEWBOX - BOARD_PAD * 2) / generated.gridSize;
-  const strokeWidth = Math.min(5.0, Math.max(1.25, cellStep * 0.145));
-  const arrowTipScale = Math.min(1.22, Math.max(0.28, cellStep / 33));
-  const dotRadius = Math.min(2.3, Math.max(0.65, cellStep * 0.052));
+  const strokeWidth = Math.min(5.0, Math.max(1.1, cellStep * 0.185));
+  const arrowTipScale = Math.min(1.22, Math.max(0.24, cellStep / 29));
+  const dotRadius = Math.min(2.2, Math.max(0.42, cellStep * 0.044));
 
   const dotsPathD = useMemo(
-    () => buildGridDotsPath(generated.gridSize, cellStep),
-    [generated.gridSize, cellStep]
+    () => buildGridDotsPath(generated.gridSize, cellStep, generated.shapeMask),
+    [generated.gridSize, generated.shapeMask, cellStep]
   );
 
   const handleRestartLevel = () => {
@@ -720,16 +743,82 @@ export function GameplayScreen({
     triggerAutoEscapeCascade,
   ]);
 
+  const resolveArrowAtClientPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = viewportRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      const curr = cameraRef.current;
+      const totalScale = Math.max(0.001, layoutRef.current.baseScale * curr.zoom);
+      const vx = (clientX - rect.left - curr.tx) / totalScale;
+      const vy = (clientY - rect.top - curr.ty) / totalScale;
+      const screenCellPx = cellStep * totalScale;
+      const denseAssisted = screenCellPx < 18;
+      const maxRadiusBoard = denseAssisted
+        ? Math.max(cellStep * 0.9, Math.min(cellStep * 1.55, 22 / totalScale))
+        : Math.max(cellStep * 0.72, Math.min(cellStep * 1.1, 18 / totalScale));
+      const occ = occGridRef.current;
+      const gridSize = generated.gridSize;
+      const hit = findNearestArrowAtBoardPoint(
+        arrowsRef.current,
+        vx,
+        vy,
+        cellStep,
+        maxRadiusBoard,
+        (a) => traceArrowPathFast(occ, a, gridSize).clear,
+        denseAssisted
+      );
+      return { hit, vx, vy, denseAssisted, totalScale };
+    },
+    [cellStep, generated.gridSize]
+  );
+
+  const zoomToBoardPoint = useCallback(
+    (vx: number, vy: number, targetZoom: number) => {
+      const { w, usableH, baseScale } = layoutRef.current;
+      const z = Math.min(maxZoomScale, Math.max(MIN_ZOOM_SCALE, targetZoom));
+      const totalS = baseScale * z;
+      const clamped = clampCamera(z, w * 0.5 - vx * totalS, usableH * 0.5 - vy * totalS);
+      animateCameraTo(clamped, 240);
+    },
+    [animateCameraTo, clampCamera, maxZoomScale]
+  );
+
+  const handleSvgArrowTap = useCallback(
+    (arrow: ArrowTile) => {
+      if (performance.now() < suppressSvgClickUntilRef.current) return;
+      handleTapArrow(arrow);
+    },
+    [handleTapArrow]
+  );
+
+  const triggerTapPulse = useCallback((x: number, y: number) => {
+    const key = Date.now() + Math.random();
+    setTapPulse({ key, x, y });
+    scheduleTimeout(() => {
+      setTapPulse((curr) => (curr && curr.key === key ? null : curr));
+    }, 280);
+  }, []);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = 0;
+    }
+  };
+
   const handleBoardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (statusModal !== 'none') return;
     const el = viewportRef.current;
     if (!el) return;
     cancelAnimationFrame(camAnimRafRef.current);
+    clearHoldTimer();
 
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (pointersRef.current.size === 1) {
       const curr = cameraRef.current;
+      isPrecisionPreviewRef.current = false;
       gestureRef.current = {
         mode: 'pan',
         startDist: 0,
@@ -742,7 +831,25 @@ export function GameplayScreen({
         startFocusBy: BOARD_VIEWBOX * 0.5,
         moved: false,
       };
+
+      // Press-and-hold precision preview when zoomed out on big dense boards
+      if (curr.zoom <= 1.08 && generated.gridSize >= 18 && !isAutoEscapingRef.current) {
+        const downX = e.clientX;
+        const downY = e.clientY;
+        holdTimerRef.current = window.setTimeout(() => {
+          holdTimerRef.current = 0;
+          if (pointersRef.current.size !== 1 || gestureRef.current.moved) return;
+          isPrecisionPreviewRef.current = true;
+          const res = resolveArrowAtClientPoint(downX, downY);
+          setFocusedArrowId(res?.hit ? res.hit.arrow.id : null);
+        }, 165);
+      } else if (e.pointerType === 'mouse') {
+        const res = resolveArrowAtClientPoint(e.clientX, e.clientY);
+        setFocusedArrowId(res?.hit ? res.hit.arrow.id : null);
+      }
     } else if (pointersRef.current.size >= 2) {
+      isPrecisionPreviewRef.current = false;
+      setFocusedArrowId(null);
       const pts = Array.from(pointersRef.current.values());
       const rect = el.getBoundingClientRect();
       const mx = (pts[0].x + pts[1].x) * 0.5 - rect.left;
@@ -768,7 +875,15 @@ export function GameplayScreen({
   };
 
   const handleBoardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointersRef.current.has(e.pointerId)) return;
+    // Desktop hover preview highlight (no button held)
+    if (!pointersRef.current.has(e.pointerId)) {
+      if (e.pointerType === 'mouse' && statusModal === 'none' && !isAutoEscapingRef.current) {
+        const res = resolveArrowAtClientPoint(e.clientX, e.clientY);
+        const nextId = res?.hit ? res.hit.arrow.id : null;
+        setFocusedArrowId((prev) => (prev === nextId ? prev : nextId));
+      }
+      return;
+    }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     const el = viewportRef.current;
@@ -776,6 +891,9 @@ export function GameplayScreen({
     const g = gestureRef.current;
 
     if (pointersRef.current.size >= 2 && g.mode === 'pinch') {
+      clearHoldTimer();
+      isPrecisionPreviewRef.current = false;
+      setFocusedArrowId(null);
       const pts = Array.from(pointersRef.current.values());
       const rect = el.getBoundingClientRect();
       const mx = (pts[0].x + pts[1].x) * 0.5 - rect.left;
@@ -799,8 +917,19 @@ export function GameplayScreen({
       const dx = e.clientX - g.startMidX;
       const dy = e.clientY - g.startMidY;
 
+      // Active precision preview: slide thumb smoothly across snakes to highlight target
+      if (isPrecisionPreviewRef.current) {
+        const res = resolveArrowAtClientPoint(e.clientX, e.clientY);
+        const nextId = res?.hit ? res.hit.arrow.id : null;
+        setFocusedArrowId((prev) => (prev === nextId ? prev : nextId));
+        suppressTapUntilRef.current = performance.now() + 90;
+        return;
+      }
+
       if (!g.moved && Math.hypot(dx, dy) > 8) {
         g.moved = true;
+        clearHoldTimer();
+        setFocusedArrowId(null);
       }
 
       if (g.moved && cameraRef.current.zoom > MIN_ZOOM_SCALE) {
@@ -813,6 +942,12 @@ export function GameplayScreen({
   };
 
   const handleBoardPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    clearHoldTimer();
+    const wasPinching = gestureRef.current.mode === 'pinch';
+    const wasMoved = gestureRef.current.moved;
+    const wasPreview = isPrecisionPreviewRef.current;
+    isPrecisionPreviewRef.current = false;
+
     pointersRef.current.delete(e.pointerId);
 
     if (pointersRef.current.size === 1) {
@@ -831,11 +966,55 @@ export function GameplayScreen({
         moved: true,
       };
       suppressTapUntilRef.current = performance.now() + 70;
-    } else if (pointersRef.current.size === 0) {
+      return;
+    }
+
+    if (pointersRef.current.size === 0) {
       gestureRef.current.mode = 'none';
       if (cameraRef.current.zoom < 1.05 && cameraRef.current.zoom > 1) {
         const { baseOx, baseOy } = layoutRef.current;
         animateCameraTo({ zoom: 1, tx: baseOx, ty: baseOy }, 150);
+      }
+
+      // Unified smart tap resolver (both quick tap & press-and-hold precision release)
+      if (
+        e.type === 'pointerup' &&
+        statusModal === 'none' &&
+        !isAutoEscapingRef.current &&
+        !wasPinching &&
+        (wasPreview || !wasMoved) &&
+        performance.now() >= suppressTapUntilRef.current
+      ) {
+        suppressSvgClickUntilRef.current = performance.now() + 180;
+        const res = resolveArrowAtClientPoint(e.clientX, e.clientY);
+        if (res?.hit) {
+          if (res.denseAssisted || wasPreview) {
+            triggerTapPulse(res.hit.point.x, res.hit.point.y);
+          }
+          handleTapArrow(res.hit.arrow);
+        } else if (res && !wasPreview) {
+          // Empty-space double-tap smoothly toggles zoom without interfering with arrow taps
+          const now = performance.now();
+          const last = lastEmptyTapRef.current;
+          if (now - last.time < 320 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 34) {
+            lastEmptyTapRef.current = { time: 0, x: 0, y: 0 };
+            if (cameraRef.current.zoom > 1.08) {
+              resetZoomTransform(true);
+            } else {
+              zoomToBoardPoint(
+                res.vx,
+                res.vy,
+                generated.gridSize >= 28 ? 2.4 : 2.0
+              );
+            }
+          } else {
+            lastEmptyTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+          }
+        }
+      }
+
+      if (e.pointerType !== 'mouse' || wasPreview) {
+        setFocusedArrowId(null);
       }
     }
   };
@@ -972,6 +1151,10 @@ export function GameplayScreen({
         onPointerMove={handleBoardPointerMove}
         onPointerUp={handleBoardPointerEnd}
         onPointerCancel={handleBoardPointerEnd}
+        onPointerLeave={() => {
+          clearHoldTimer();
+          if (!isPrecisionPreviewRef.current) setFocusedArrowId(null);
+        }}
         animate={
           celebrating
             ? { x: [0, -6, 6, -4, 4, -2, 0] }
@@ -1020,12 +1203,29 @@ export function GameplayScreen({
               arrowTipScale={arrowTipScale}
               baseStrokeColor="#0F172A"
               isHinted={arrow.id === hintTargetId}
-              onTap={handleTapArrow}
+              isFocused={arrow.id === focusedArrowId}
+              onTap={handleSvgArrowTap}
               onEscapeComplete={handleEscapeComplete}
               onBlockedComplete={handleBlockedComplete}
               onPenaltyComplete={handlePenaltyComplete}
             />
           ))}
+
+          {/* Subtle electric-blue tap confirmation pulse on dense boards */}
+          {tapPulse && (
+            <motion.circle
+              key={tapPulse.key}
+              cx={tapPulse.x}
+              cy={tapPulse.y}
+              initial={{ r: Math.max(2, cellStep * 0.25), opacity: 0.72 }}
+              animate={{ r: Math.max(12, cellStep * 1.15), opacity: 0 }}
+              transition={{ duration: 0.26, ease: 'easeOut' }}
+              fill="rgba(37, 137, 255, 0.14)"
+              stroke="#2589FF"
+              strokeWidth={Math.max(1.1, cellStep * 0.12)}
+              className="pointer-events-none"
+            />
+          )}
 
           {/* Collision ripple flash at obstructing cell on blocked tap */}
           {impactFlash && (() => {
@@ -1050,7 +1250,7 @@ export function GameplayScreen({
         {/* Floating Bottom Controls over Open Canvas */}
         <div className="safe-bottom pointer-events-none absolute right-4 bottom-4 left-4 flex items-center justify-between">
           <div className="flex flex-1 justify-start">
-            {isZoomed && (
+            {isZoomed ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1063,7 +1263,26 @@ export function GameplayScreen({
                 <Minimize2 className="h-3.5 w-3.5 text-[#2589FF]" />
                 <span className="font-mono-tabular">1.0×</span>
               </button>
-            )}
+            ) : generated.gridSize >= 18 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  feedback.playTap();
+                  zoomToBoardPoint(
+                    BOARD_VIEWBOX * 0.5,
+                    BOARD_VIEWBOX * 0.5,
+                    generated.gridSize >= 28 ? 2.4 : 2.0
+                  );
+                }}
+                aria-label="Zoom in for precision tapping"
+                className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-3.5 text-[13px] font-bold text-slate-800 shadow-md backdrop-blur-xs transition-transform active:scale-95"
+              >
+                <ZoomIn className="h-3.5 w-3.5 text-[#2589FF]" />
+                <span className="font-mono-tabular">
+                  {generated.gridSize >= 28 ? '2.4×' : '2.0×'}
+                </span>
+              </button>
+            ) : null}
           </div>
 
           <button

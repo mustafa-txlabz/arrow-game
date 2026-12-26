@@ -40,6 +40,7 @@ import {
   RotateCcw,
   Settings,
   Video,
+  ZoomIn,
 } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { AdPlacement, ArrowTile, GridPoint } from '../types/game';
@@ -49,6 +50,7 @@ import {
   type ArrowPolylineGeometry,
   buildArrowGeometry,
   cellCenter,
+  findNearestArrowAtBoardPoint,
 } from '../utils/arrowGeometry';
 import {
   buildOccupancyGrid,
@@ -110,6 +112,7 @@ function buildBatchPaths(
   arrows: ArrowTile[],
   geomById: Map<string, ArrowPolylineGeometry>,
   hintTargetId: string | null,
+  previewArrowId: string | null,
   arrowTipScale: number
 ): {
   remainingCount: number;
@@ -120,6 +123,8 @@ function buildBatchPaths(
   redHeadPath: SkPath | null;
   hintStemPath: SkPath | null;
   hintHeadPath: SkPath | null;
+  previewHaloPath: SkPath | null;
+  previewIsBlocked: boolean;
   animatingArrows: ArrowTile[];
 } {
   const haloB = Skia.PathBuilder.Make();
@@ -129,11 +134,14 @@ function buildBatchPaths(
   const redHeadB = Skia.PathBuilder.Make();
   const hintStemB = Skia.PathBuilder.Make();
   const hintHeadB = Skia.PathBuilder.Make();
+  const previewHaloB = Skia.PathBuilder.Make();
 
   let hasHalo = false;
   let hasBlack = false;
   let hasRed = false;
   let hasHint = false;
+  let hasPreview = false;
+  let previewIsBlocked = false;
   const active: ArrowTile[] = [];
   let remaining = 0;
 
@@ -151,7 +159,14 @@ function buildBatchPaths(
     hasHalo = true;
     appendStemToBuilder(haloB, geom);
 
-    if (a.id === hintTargetId) {
+    const isPreviewed = previewArrowId !== null && a.id === previewArrowId;
+    if (isPreviewed) {
+      hasPreview = true;
+      previewIsBlocked = Boolean(a.isBlocked);
+      appendStemToBuilder(previewHaloB, geom);
+    }
+
+    if (a.id === hintTargetId || (isPreviewed && !a.isBlocked)) {
       hasHint = true;
       appendStemToBuilder(hintStemB, geom);
       appendHeadToBuilder(hintHeadB, geom, arrowTipScale);
@@ -175,6 +190,8 @@ function buildBatchPaths(
     redHeadPath: hasRed ? redHeadB.detach() : null,
     hintStemPath: hasHint ? hintStemB.detach() : null,
     hintHeadPath: hasHint ? hintHeadB.detach() : null,
+    previewHaloPath: hasPreview ? previewHaloB.detach() : null,
+    previewIsBlocked,
     animatingArrows: active,
   };
 }
@@ -211,6 +228,12 @@ export function GameplayScreen({
   const [confettiKey, setConfettiKey] = useState<number>(0);
   const [statusModal, setStatusModal] = useState<'none' | 'cleared' | 'failed'>('none');
   const [isZoomed, setIsZoomed] = useState<boolean>(false);
+  const [previewArrowId, setPreviewArrowId] = useState<string | null>(null);
+  const [tapPulse, setTapPulse] = useState<{
+    key: number;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const livesRef = useRef<number>(MAX_LIVES);
@@ -226,7 +249,13 @@ export function GameplayScreen({
   const isAutoEscapingRef = useRef<boolean>(false);
   const autoEscapeSeqRef = useRef<number>(0);
   const suppressTapUntilRef = useRef<number>(0);
+  const lastEmptyTapRef = useRef<{ time: number; x: number; y: number }>({
+    time: 0,
+    x: 0,
+    y: 0,
+  });
 
+  const previewActive = useSharedValue(false);
   const heartsShakeX = useSharedValue(0);
   const boardShakeX = useSharedValue(0);
 
@@ -252,19 +281,22 @@ export function GameplayScreen({
   const panMoved = useSharedValue(false);
 
   const cellStep = (BOARD_VIEWBOX - BOARD_PAD * 2) / generated.gridSize;
-  const strokeWidth = Math.min(5.0, Math.max(1.25, cellStep * 0.145));
-  const arrowTipScale = Math.min(1.22, Math.max(0.28, cellStep / 33));
-  const dotRadius = Math.min(2.3, Math.max(0.65, cellStep * 0.052));
-  const haloWidth = strokeWidth + Math.min(4.0, strokeWidth * 0.95);
-  const headStrokeWidth = Math.max(0.45, 1.2 * arrowTipScale);
+  const strokeWidth = Math.min(5.0, Math.max(1.1, cellStep * 0.185));
+  const arrowTipScale = Math.min(1.22, Math.max(0.24, cellStep / 29));
+  const dotRadius = Math.min(2.2, Math.max(0.42, cellStep * 0.044));
+  const haloWidth = strokeWidth + Math.min(4.0, strokeWidth * 0.9);
+  const headStrokeWidth = Math.max(0.35, 1.15 * arrowTipScale);
 
   // Precompute all level geometry, 1-draw-call Skia grid dots SkPath, and initial cell ownership
   const levelData = useMemo(() => {
     const gridSize = generated.gridSize;
+    const shapeMask = generated.shapeMask;
     const dotsBuilder = Skia.PathBuilder.Make();
     for (let r = 0; r < gridSize; r++) {
       const y = BOARD_PAD + r * cellStep + cellStep * 0.5;
+      const rowOff = r * gridSize;
       for (let c = 0; c < gridSize; c++) {
+        if (shapeMask && shapeMask[rowOff + c] !== 1) continue;
         const x = BOARD_PAD + c * cellStep + cellStep * 0.5;
         dotsBuilder.addCircle(x, y, dotRadius);
       }
@@ -343,6 +375,8 @@ export function GameplayScreen({
     setLives(MAX_LIVES);
     livesRef.current = MAX_LIVES;
     setHintTargetId(null);
+    setPreviewArrowId(null);
+    setTapPulse(null);
     setImpactFlash(null);
     setCelebrating(false);
     setStatusModal('none');
@@ -867,7 +901,64 @@ export function GameplayScreen({
     ]
   );
 
-  // O(1) Grid-cell tap resolver mapped directly from screen pixel -> board coordinates
+  const zoomToBoardPoint = useCallback(
+    (vx: number, vy: number, targetZoom: number) => {
+      const z = Math.min(maxZoomScale, Math.max(MIN_ZOOM_SCALE, targetZoom));
+      const totalS = baseScale.value * z;
+      const targetTx = viewportW.value * 0.5 - vx * totalS;
+      const targetTy = usableHVal.value * 0.5 - vy * totalS;
+      const c = clampCameraWorklet(z, targetTx, targetTy);
+      const ease = { duration: 240, easing: Easing.out(Easing.cubic) };
+      zoom.value = withTiming(c.z, ease);
+      tx.value = withTiming(c.x, ease);
+      ty.value = withTiming(c.y, ease);
+    },
+    [baseScale, clampCameraWorklet, maxZoomScale, tx, ty, usableHVal, viewportW, zoom]
+  );
+
+  const triggerTapPulse = useCallback((x: number, y: number) => {
+    const key = Date.now() + Math.random();
+    setTapPulse({ key, x, y });
+    scheduleTimeout(() => {
+      setTapPulse((curr) => (curr && curr.key === key ? null : curr));
+    }, 260);
+  }, []);
+
+  const resolveArrowAtScreenPoint = useCallback(
+    (
+      screenX: number,
+      screenY: number,
+      curZoom: number,
+      curTx: number,
+      curTy: number,
+      curBaseScale: number
+    ) => {
+      const totalScale = curBaseScale * curZoom;
+      if (totalScale <= 0) return null;
+      const vx = (screenX - curTx) / totalScale;
+      const vy = (screenY - curTy) / totalScale;
+      const screenCellPx = cellStep * totalScale;
+      const denseAssisted = screenCellPx < 18;
+      const maxRadiusBoard = denseAssisted
+        ? Math.max(cellStep * 0.9, Math.min(cellStep * 1.55, 22 / totalScale))
+        : Math.max(cellStep * 0.72, Math.min(cellStep * 1.1, 18 / totalScale));
+      const occ = occGridRef.current;
+      const gridSize = generated.gridSize;
+      const hit = findNearestArrowAtBoardPoint(
+        arrowsRef.current,
+        vx,
+        vy,
+        cellStep,
+        maxRadiusBoard,
+        (a) => traceArrowPathFast(occ, a, gridSize).clear,
+        denseAssisted
+      );
+      return { hit, vx, vy, denseAssisted };
+    },
+    [cellStep, generated.gridSize]
+  );
+
+  // Smart point-to-segment tap resolver tuned for dense zoomed-out boards
   const handleBoardTap = useCallback(
     (
       screenX: number,
@@ -880,63 +971,111 @@ export function GameplayScreen({
       if (statusModalRef.current !== 'none') return;
       if (isAutoEscapingRef.current) return;
       if (Date.now() < suppressTapUntilRef.current) return;
-      const totalScale = curBaseScale * curZoom;
-      if (totalScale <= 0) return;
+      const res = resolveArrowAtScreenPoint(
+        screenX,
+        screenY,
+        curZoom,
+        curTx,
+        curTy,
+        curBaseScale
+      );
+      if (!res) return;
 
-      const vx = (screenX - curTx) / totalScale;
-      const vy = (screenY - curTy) / totalScale;
-
-      const gridSize = generated.gridSize;
-      const fc = (vx - BOARD_PAD) / cellStep;
-      const fr = (vy - BOARD_PAD) / cellStep;
-      const r0 = Math.floor(fr);
-      const c0 = Math.floor(fc);
-
-      const owners = cellOwnerRef.current;
-      const baseArrows = generated.arrows;
-      const liveMap = arrowsByIdRef.current;
-
-      if (r0 >= 0 && r0 < gridSize && c0 >= 0 && c0 < gridSize) {
-        const ownerIdx = owners[r0 * gridSize + c0];
-        if (ownerIdx >= 0) {
-          const live = liveMap.get(baseArrows[ownerIdx].id);
-          if (live && live.state === 'idle') {
-            handleTapArrow(live);
-            return;
-          }
+      if (res.hit) {
+        if (res.denseAssisted) {
+          triggerTapPulse(res.hit.point.x, res.hit.point.y);
         }
+        handleTapArrow(res.hit.arrow);
+        return;
       }
 
-      let bestArrow: ArrowTile | null = null;
-      let bestDistSq = 0.68 * 0.68;
-      const rMin = Math.max(0, r0 - 1);
-      const rMax = Math.min(gridSize - 1, r0 + 1);
-      const cMin = Math.max(0, c0 - 1);
-      const cMax = Math.min(gridSize - 1, c0 + 1);
-
-      for (let rr = rMin; rr <= rMax; rr++) {
-        const dy = fr - (rr + 0.5);
-        for (let cc = cMin; cc <= cMax; cc++) {
-          const ownerIdx = owners[rr * gridSize + cc];
-          if (ownerIdx < 0) continue;
-          const dx = fc - (cc + 0.5);
-          const dSq = dx * dx + dy * dy;
-          if (dSq < bestDistSq) {
-            const live = liveMap.get(baseArrows[ownerIdx].id);
-            if (live && live.state === 'idle') {
-              bestDistSq = dSq;
-              bestArrow = live;
-            }
-          }
+      // Empty-space double-tap toggles smart zoom without conflicting with arrow taps
+      const now = Date.now();
+      const last = lastEmptyTapRef.current;
+      if (now - last.time < 320 && Math.hypot(screenX - last.x, screenY - last.y) < 34) {
+        lastEmptyTapRef.current = { time: 0, x: 0, y: 0 };
+        if (curZoom > 1.08) {
+          resetZoomTransform(true);
+        } else {
+          zoomToBoardPoint(
+            res.vx,
+            res.vy,
+            generated.gridSize >= 28 ? 2.4 : 2.0
+          );
         }
-      }
-
-      if (bestArrow) {
-        handleTapArrow(bestArrow);
+      } else {
+        lastEmptyTapRef.current = { time: now, x: screenX, y: screenY };
       }
     },
-    [cellStep, generated.arrows, generated.gridSize, handleTapArrow]
+    [
+      generated.gridSize,
+      handleTapArrow,
+      resetZoomTransform,
+      resolveArrowAtScreenPoint,
+      triggerTapPulse,
+      zoomToBoardPoint,
+    ]
   );
+
+  const handlePreviewUpdate = useCallback(
+    (
+      screenX: number,
+      screenY: number,
+      curZoom: number,
+      curTx: number,
+      curTy: number,
+      curBaseScale: number
+    ) => {
+      if (statusModalRef.current !== 'none' || isAutoEscapingRef.current) {
+        setPreviewArrowId(null);
+        return;
+      }
+      const res = resolveArrowAtScreenPoint(
+        screenX,
+        screenY,
+        curZoom,
+        curTx,
+        curTy,
+        curBaseScale
+      );
+      const nextId = res?.hit ? res.hit.arrow.id : null;
+      setPreviewArrowId((prev) => (prev === nextId ? prev : nextId));
+    },
+    [resolveArrowAtScreenPoint]
+  );
+
+  const handlePreviewRelease = useCallback(
+    (
+      screenX: number,
+      screenY: number,
+      curZoom: number,
+      curTx: number,
+      curTy: number,
+      curBaseScale: number
+    ) => {
+      setPreviewArrowId(null);
+      if (statusModalRef.current !== 'none' || isAutoEscapingRef.current) return;
+      if (Date.now() < suppressTapUntilRef.current) return;
+      suppressTapUntilRef.current = Date.now() + 260;
+      const res = resolveArrowAtScreenPoint(
+        screenX,
+        screenY,
+        curZoom,
+        curTx,
+        curTy,
+        curBaseScale
+      );
+      if (res?.hit) {
+        triggerTapPulse(res.hit.point.x, res.hit.point.y);
+        handleTapArrow(res.hit.arrow);
+      }
+    },
+    [handleTapArrow, resolveArrowAtScreenPoint, triggerTapPulse]
+  );
+
+  const clearPreviewHighlight = useCallback(() => {
+    setPreviewArrowId(null);
+  }, []);
 
   const pinchGesture = useMemo(
     () =>
@@ -1054,9 +1193,75 @@ export function GameplayScreen({
     [baseScale, handleBoardTap, tx, ty, zoom]
   );
 
+  const previewGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activateAfterLongPress(170)
+        .maxPointers(1)
+        .onStart((e) => {
+          'worklet';
+          if (zoom.value > 1.08 || generated.gridSize < 18) {
+            previewActive.value = false;
+            return;
+          }
+          previewActive.value = true;
+          runOnJS(handlePreviewUpdate)(
+            e.x,
+            e.y,
+            zoom.value,
+            tx.value,
+            ty.value,
+            baseScale.value
+          );
+        })
+        .onUpdate((e) => {
+          'worklet';
+          if (!previewActive.value) return;
+          runOnJS(handlePreviewUpdate)(
+            e.x,
+            e.y,
+            zoom.value,
+            tx.value,
+            ty.value,
+            baseScale.value
+          );
+        })
+        .onEnd((e) => {
+          'worklet';
+          if (!previewActive.value) return;
+          previewActive.value = false;
+          runOnJS(handlePreviewRelease)(
+            e.x,
+            e.y,
+            zoom.value,
+            tx.value,
+            ty.value,
+            baseScale.value
+          );
+        })
+        .onFinalize(() => {
+          'worklet';
+          if (previewActive.value) {
+            previewActive.value = false;
+            runOnJS(clearPreviewHighlight)();
+          }
+        }),
+    [
+      baseScale,
+      clearPreviewHighlight,
+      generated.gridSize,
+      handlePreviewRelease,
+      handlePreviewUpdate,
+      previewActive,
+      tx,
+      ty,
+      zoom,
+    ]
+  );
+
   const composedGesture = useMemo(
-    () => Gesture.Simultaneous(pinchGesture, panGesture, tapGesture),
-    [pinchGesture, panGesture, tapGesture]
+    () => Gesture.Simultaneous(pinchGesture, panGesture, previewGesture, tapGesture),
+    [pinchGesture, panGesture, previewGesture, tapGesture]
   );
 
   const cameraTransform = useDerivedValue(() => {
@@ -1082,10 +1287,19 @@ export function GameplayScreen({
     redHeadPath,
     hintStemPath,
     hintHeadPath,
+    previewHaloPath,
+    previewIsBlocked,
     animatingArrows,
   } = useMemo(
-    () => buildBatchPaths(arrows, levelData.geomById, hintTargetId, arrowTipScale),
-    [arrows, levelData.geomById, hintTargetId, arrowTipScale]
+    () =>
+      buildBatchPaths(
+        arrows,
+        levelData.geomById,
+        hintTargetId,
+        previewArrowId,
+        arrowTipScale
+      ),
+    [arrows, levelData.geomById, hintTargetId, previewArrowId, arrowTipScale]
   );
 
   const handleUseHint = () => {
@@ -1249,6 +1463,22 @@ export function GameplayScreen({
                   />
                 )}
 
+                {/* Subtle Press-and-Hold Precision Preview Halo */}
+                {previewHaloPath && (
+                  <Path
+                    path={previewHaloPath}
+                    style="stroke"
+                    color={
+                      previewIsBlocked
+                        ? 'rgba(239, 68, 68, 0.22)'
+                        : 'rgba(37, 137, 255, 0.26)'
+                    }
+                    strokeWidth={strokeWidth + Math.max(4.5, strokeWidth * 1.9)}
+                    strokeCap="round"
+                    strokeJoin="round"
+                  />
+                )}
+
                 {/* Batched White Halo Backing for All Resting Arrows */}
                 {haloPath && (
                   <Path
@@ -1367,6 +1597,27 @@ export function GameplayScreen({
                   );
                 })}
 
+                {/* Subtle electric-blue tap confirmation ring on dense boards */}
+                {tapPulse && (
+                  <Group>
+                    <Circle
+                      cx={tapPulse.x}
+                      cy={tapPulse.y}
+                      r={Math.max(8, cellStep * 0.9)}
+                      color="rgba(37, 137, 255, 0.14)"
+                      style="fill"
+                    />
+                    <Circle
+                      cx={tapPulse.x}
+                      cy={tapPulse.y}
+                      r={Math.max(8, cellStep * 0.9)}
+                      color="#2589FF"
+                      style="stroke"
+                      strokeWidth={Math.max(1.2, cellStep * 0.14)}
+                    />
+                  </Group>
+                )}
+
                 {/* Collision ripple highlight at obstructing cell */}
                 {impactCenter && (
                   <Group>
@@ -1401,7 +1652,7 @@ export function GameplayScreen({
           ]}
         >
           <View style={styles.footerSlotLeft}>
-            {isZoomed && (
+            {isZoomed ? (
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => {
@@ -1414,7 +1665,26 @@ export function GameplayScreen({
                 <Minimize2 size={15} color="#2589FF" strokeWidth={2.3} />
                 <Text style={styles.resetZoomText}>1.0×</Text>
               </TouchableOpacity>
-            )}
+            ) : generated.gridSize >= 18 ? (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  feedback.playTap();
+                  zoomToBoardPoint(
+                    BOARD_VIEWBOX * 0.5,
+                    BOARD_VIEWBOX * 0.5,
+                    generated.gridSize >= 28 ? 2.4 : 2.0
+                  );
+                }}
+                accessibilityLabel="Zoom in for precision tapping"
+                style={styles.resetZoomPill}
+              >
+                <ZoomIn size={15} color="#2589FF" strokeWidth={2.3} />
+                <Text style={styles.resetZoomText}>
+                  {generated.gridSize >= 28 ? '2.4×' : '2.0×'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           <TouchableOpacity

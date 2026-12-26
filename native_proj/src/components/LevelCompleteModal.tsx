@@ -123,9 +123,9 @@ export function LevelCompleteModal({
     }
 
     const cellStep = (BOARD_VIEWBOX - BOARD_PAD * 2) / Math.max(1, gridSize);
-    const strokeWidth = Math.min(5.2, Math.max(1.85, cellStep * 0.155));
-    const arrowTipScale = Math.min(1.24, Math.max(0.36, cellStep / 30));
-    const headStrokeWidth = Math.max(0.55, 1.15 * arrowTipScale);
+    const strokeWidth = Math.min(5.0, Math.max(1.1, cellStep * 0.175));
+    const arrowTipScale = Math.min(1.24, Math.max(0.22, cellStep / 29));
+    const headStrokeWidth = Math.max(0.35, 1.05 * arrowTipScale);
 
     const stems: string[] = [];
     const heads: string[] = [];
