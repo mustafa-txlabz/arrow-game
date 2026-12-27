@@ -6,3 +6,13 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Native and Expo project build outputs and caches
+native_proj/node_modules/
+native_proj/.expo/
+native_proj/dist/
+android/.gradle/
+android/app/build/
+android/.idea/
+android/local.properties
+
