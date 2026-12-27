@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { AnimatePresence, motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
+import { BrandMark } from './components/BrandMark';
 import { GameplayScreen } from './components/GameplayScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { SettingsModal } from './components/Modals';
@@ -22,6 +23,7 @@ import { feedback } from './utils/soundAndHaptics';
 
 const PROGRESS_STORAGE_KEY = 'arrow_escape_progress_v1';
 const SETTINGS_STORAGE_KEY = 'arrow_escape_settings_v1';
+const MIN_SPLASH_DURATION_MS = 550;
 
 const DEFAULT_PROGRESS: PlayerProgress = {
   currentLevel: 1,
@@ -80,6 +82,7 @@ export default function App() {
   const [progress, setProgress] = useState<PlayerProgress>(loadProgress);
   const [settings, setSettings] = useState<GameSettings>(loadSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
   const [adBusy, setAdBusy] = useState(false);
   const [adNotice, setAdNotice] = useState<string | null>(null);
 
@@ -104,7 +107,11 @@ export default function App() {
         // Orientation is also locked natively in AndroidManifest.xml
       });
     }
+    const splashTimer = window.setTimeout(() => {
+      setShowSplash(false);
+    }, MIN_SPLASH_DURATION_MS);
     return () => {
+      window.clearTimeout(splashTimer);
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
       }
@@ -304,6 +311,35 @@ export default function App() {
               <div className="max-w-[340px] rounded-2xl bg-slate-900/92 px-4 py-2.5 text-center text-xs font-semibold leading-relaxed text-white shadow-lg">
                 {adNotice}
               </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {showSplash && (
+            <motion.div
+              key="splash"
+              initial={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.28, ease: 'easeOut' }}
+              className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#F5F8FC]"
+              aria-label="Loading Arrow Escape"
+            >
+              <motion.div
+                initial={{ scale: 0.9, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ duration: 0.32, ease: 'easeOut' }}
+                className="flex flex-col items-center"
+              >
+                <BrandMark size={112} />
+                <p className="font-display mt-5 text-3xl font-extrabold tracking-wider text-slate-900">
+                  ARROW <span className="text-[#2589FF]">ESCAPE</span>
+                </p>
+                <Loader2
+                  className="mt-5 h-5 w-5 animate-spin text-[#2589FF]"
+                  aria-hidden="true"
+                />
+              </motion.div>
             </motion.div>
           )}
         </AnimatePresence>

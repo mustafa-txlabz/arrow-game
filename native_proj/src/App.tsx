@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SplashScreen from 'expo-splash-screen';
+import { BrandMark } from './components/BrandMark';
 import { GameplayScreen } from './components/GameplayScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { SettingsModal } from './components/Modals';
@@ -349,6 +350,7 @@ export default function App() {
   if (!hydrated) {
     return (
       <View style={styles.splashFallback}>
+        <BrandMark size={112} />
         <Text style={styles.splashTitle}>
           ARROW <Text style={styles.splashTitleAccent}>ESCAPE</Text>
         </Text>
@@ -439,6 +441,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   splashTitle: {
+    marginTop: 20,
     fontSize: 30,
     fontWeight: '800',
     letterSpacing: 1.5,
@@ -448,7 +451,7 @@ const styles = StyleSheet.create({
     color: '#2589FF',
   },
   splashSpinner: {
-    marginTop: 18,
+    marginTop: 20,
   },
   adLoadingBackdrop: {
     position: 'absolute',

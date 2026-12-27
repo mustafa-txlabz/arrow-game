@@ -15,7 +15,7 @@
       "package": "com.arrowescape.game",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#F5F8FC"
+        "backgroundColor": "#2589FF"
       },
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",

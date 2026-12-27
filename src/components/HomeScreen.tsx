@@ -1,5 +1,5 @@
-import { motion } from 'motion/react';
 import { Lightbulb, Play, Settings, Video } from 'lucide-react';
+import { BrandMark } from './BrandMark';
 import type { PlayerProgress } from '../types/game';
 
 interface HomeScreenProps {
@@ -75,74 +75,9 @@ export function HomeScreen({
           </span>
         </h1>
 
-        {/* Floating white dotted-matrix card showcasing bent & L-shaped arrows */}
-        <div className="animate-float-slow relative mt-7 rounded-3xl bg-white p-4 shadow-[0_18px_42px_-14px_rgba(15,23,42,0.12)] ring-1 ring-slate-200/80">
-          <svg viewBox="0 0 168 168" className="h-40 w-40" aria-hidden="true">
-            <defs>
-              <filter id="home-arrow-glow" x="-25%" y="-25%" width="150%" height="150%">
-                <feDropShadow
-                  dx="0"
-                  dy="2"
-                  stdDeviation="2.5"
-                  floodColor="#2589FF"
-                  floodOpacity="0.28"
-                />
-              </filter>
-            </defs>
-
-            {/* 4x4 Dotted Matrix */}
-            {[24, 64, 104, 144].map((y) =>
-              [24, 64, 104, 144].map((x) => (
-                <circle key={`${x}-${y}`} cx={x} cy={y} r={2.2} fill="#CBD5E1" />
-              ))
-            )}
-
-            {/* Electric Blue L-shaped arrow pointing Right */}
-            <motion.g
-              filter="url(#home-arrow-glow)"
-              animate={{ opacity: [0.88, 1, 0.88] }}
-              transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-            >
-              <path
-                d="M 24 64 L 24 34 Q 24 24 34 24 L 98 24"
-                fill="none"
-                stroke="#2589FF"
-                strokeWidth="4.2"
-                strokeLinecap="round"
-              />
-              <path d="M 106 24 L 94 17.5 L 96.5 24 L 94 30.5 Z" fill="#2589FF" />
-            </motion.g>
-
-            {/* Emerald S-shaped meandering arrow pointing Down */}
-            <motion.g
-              animate={{ opacity: [0.88, 1, 0.88] }}
-              transition={{ duration: 2.4, repeat: Infinity, delay: 0.6, ease: 'easeInOut' }}
-            >
-              <path
-                d="M 64 104 L 64 74 Q 64 64 74 64 L 134 64 Q 144 64 144 74 L 144 138"
-                fill="none"
-                stroke="#10B981"
-                strokeWidth="4.2"
-                strokeLinecap="round"
-              />
-              <path d="M 144 146 L 137.5 134 L 144 136.5 L 150.5 134 Z" fill="#10B981" />
-            </motion.g>
-
-            {/* Crisp Dark Navy U-turn arrow pointing Left */}
-            <motion.g
-              animate={{ opacity: [0.88, 1, 0.88] }}
-              transition={{ duration: 2.4, repeat: Infinity, delay: 1.2, ease: 'easeInOut' }}
-            >
-              <path
-                d="M 104 104 L 104 134 Q 104 144 94 144 L 30 144"
-                fill="none"
-                stroke="#0F172A"
-                strokeWidth="4.2"
-                strokeLinecap="round"
-              />
-              <path d="M 22 144 L 34 137.5 L 31.5 144 L 34 150.5 Z" fill="#0F172A" />
-            </motion.g>
-          </svg>
+        {/* Unified Arrow Escape brand mark */}
+        <div className="animate-float-slow relative mt-7">
+          <BrandMark size={160} />
         </div>
 
         {/* Primary CTA */}

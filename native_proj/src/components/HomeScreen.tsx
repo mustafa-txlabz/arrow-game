@@ -8,10 +8,10 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Circle, G, Path } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Lightbulb, Play, Settings, Video } from 'lucide-react-native';
 import type { PlayerProgress } from '../types/game';
+import { BrandMark } from './BrandMark';
 import { HomeBannerAd } from './HomeBannerAd';
 
 interface HomeScreenProps {
@@ -22,8 +22,6 @@ interface HomeScreenProps {
   onOpenSettings: () => void;
   onWatchFreeHintAd: () => void;
 }
-
-const PREVIEW_COORDS = [24, 64, 104, 144];
 
 /**
  * Minimalist light-mode Home Screen / Main Menu for Arrow Escape (React Native).
@@ -125,72 +123,14 @@ export function HomeScreen({
           ARROW <Text style={styles.titleAccent}>ESCAPE</Text>
         </Text>
 
-        {/* Floating white dotted-matrix showcase card */}
+        {/* Unified Arrow Escape brand mark */}
         <Animated.View
           style={[
-            styles.showcaseCard,
+            styles.brandMarkWrap,
             { transform: [{ translateY: floatAnim }] },
           ]}
         >
-          <Svg width={160} height={160} viewBox="0 0 168 168">
-            {/* 4x4 Dotted Matrix */}
-            {PREVIEW_COORDS.map((y) =>
-              PREVIEW_COORDS.map((x) => (
-                <Circle
-                  key={`${x}-${y}`}
-                  cx={x}
-                  cy={y}
-                  r={2.2}
-                  fill="#CBD5E1"
-                />
-              ))
-            )}
-
-            {/* Electric Blue L-shaped arrow pointing Right */}
-            <G>
-              <Path
-                d="M 24 64 L 24 34 Q 24 24 34 24 L 98 24"
-                fill="none"
-                stroke="#2589FF"
-                strokeWidth={4.2}
-                strokeLinecap="round"
-              />
-              <Path
-                d="M 106 24 L 94 17.5 L 96.5 24 L 94 30.5 Z"
-                fill="#2589FF"
-              />
-            </G>
-
-            {/* Emerald S-shaped meandering arrow pointing Down */}
-            <G>
-              <Path
-                d="M 64 104 L 64 74 Q 64 64 74 64 L 134 64 Q 144 64 144 74 L 144 138"
-                fill="none"
-                stroke="#10B981"
-                strokeWidth={4.2}
-                strokeLinecap="round"
-              />
-              <Path
-                d="M 144 146 L 137.5 134 L 144 136.5 L 150.5 134 Z"
-                fill="#10B981"
-              />
-            </G>
-
-            {/* Crisp Dark Navy U-turn arrow pointing Left */}
-            <G>
-              <Path
-                d="M 104 104 L 104 134 Q 104 144 94 144 L 30 144"
-                fill="none"
-                stroke="#0F172A"
-                strokeWidth={4.2}
-                strokeLinecap="round"
-              />
-              <Path
-                d="M 22 144 L 34 137.5 L 31.5 144 L 34 150.5 Z"
-                fill="#0F172A"
-              />
-            </G>
-          </Svg>
+          <BrandMark size={160} />
         </Animated.View>
 
         {/* Primary Play CTA */}
@@ -335,18 +275,10 @@ const styles = StyleSheet.create({
   titleAccent: {
     color: '#2589FF',
   },
-  showcaseCard: {
+  brandMarkWrap: {
     marginTop: 28,
-    borderRadius: 24,
-    backgroundColor: '#FFFFFF',
-    padding: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.85)',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.12,
-    shadowRadius: 24,
-    elevation: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   ctaWrap: {
     marginTop: 32,
