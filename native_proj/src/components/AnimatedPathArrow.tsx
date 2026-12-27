@@ -7,7 +7,11 @@ import {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import type { ArrowPolylineGeometry } from '../utils/arrowGeometry';
+import {
+  ARROW_COLLIDE_HIT_FRACTION,
+  ARROW_TRAVEL_SPEED_PX_PER_MS,
+  type ArrowPolylineGeometry,
+} from '../utils/arrowGeometry';
 
 const BLOCKED_RED = '#EF4444';
 const ACTIVE_BLUE = '#2589FF';
@@ -49,7 +53,6 @@ function samplePointWorklet(
 export interface ActiveArrowRunnerProps {
   id: string;
   mode: 'escaping' | 'blocked' | 'penalty_shake';
-  isBlocked: boolean;
   restColor: string;
   strokeWidth: number;
   arrowTipScale: number;
@@ -71,7 +74,6 @@ export interface ActiveArrowRunnerProps {
 export const ActiveArrowRunner = memo(function ActiveArrowRunner({
   id,
   mode,
-  isBlocked,
   restColor,
   strokeWidth,
   arrowTipScale,
@@ -89,6 +91,8 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
   const onEscapeRef = useRef(onEscapeComplete);
   const onBlockedRef = useRef(onBlockedComplete);
   const onPenaltyRef = useRef(onPenaltyComplete);
+  const escapeStartedRef = useRef(false);
+  const escapeDoneRef = useRef(false);
   onEscapeRef.current = onEscapeComplete;
   onBlockedRef.current = onBlockedComplete;
   onPenaltyRef.current = onPenaltyComplete;
@@ -96,6 +100,8 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
   const notifyFinished = useCallback(
     (finishedMode: 'escaping' | 'blocked' | 'penalty_shake') => {
       if (finishedMode === 'escaping') {
+        if (escapeDoneRef.current) return;
+        escapeDoneRef.current = true;
         onEscapeRef.current(id);
       } else if (finishedMode === 'blocked') {
         onBlockedRef.current(id);
@@ -108,14 +114,26 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
 
   const travelDist = geom.bodyLen + 430;
   const peakBump = bumpDistancePx ?? Math.max(24, cellStep * 0.65);
+  const hitFraction = ARROW_COLLIDE_HIT_FRACTION;
   const duration =
     mode === 'escaping'
-      ? Math.min(270, Math.max(175, 145 + geom.bodyLen * 0.18))
+      ? Math.round(travelDist / ARROW_TRAVEL_SPEED_PX_PER_MS)
       : mode === 'blocked'
-        ? (bumpDurationMs ?? 300)
-        : 190;
+        ? (bumpDurationMs ??
+          Math.max(
+            90,
+            Math.round(peakBump / ARROW_TRAVEL_SPEED_PX_PER_MS / hitFraction)
+          ))
+        : 200;
 
   useEffect(() => {
+    if (mode === 'escaping') {
+      if (escapeStartedRef.current) return;
+      escapeStartedRef.current = true;
+    } else {
+      escapeStartedRef.current = false;
+      escapeDoneRef.current = false;
+    }
     progress.value = 0;
     progress.value = withTiming(
       1,
@@ -131,7 +149,6 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
 
   const { ptsX, ptsY, cumLen, totalLen, backLen, bodyLen, tipTrim, restPtsX, restPtsY } =
     geom;
-  const escapeColor = isBlocked ? BLOCKED_RED : ACTIVE_BLUE;
 
   const frame = useDerivedValue(() => {
     'worklet';
@@ -142,23 +159,21 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
     let color = restColor;
 
     if (mode === 'escaping') {
-      // Smooth progressive ease-in with a responsive initial launch (no abrupt snap)
-      const eased = 0.15 * t + 0.85 * t * t * (1.55 - 0.55 * t);
-      offsetPx = travelDist * eased;
+      // Constant velocity matching colliding arrow speed
+      offsetPx = travelDist * t;
       // Smoothstep fade as the tail clears the board edge
       const fadeT = t > 0.72 ? (t - 0.72) / 0.28 : 0;
       opacity = 1 - fadeT * fadeT * (3 - 2 * fadeT);
-      color = escapeColor;
+      color = ACTIVE_BLUE;
     } else if (mode === 'blocked') {
-      const hitFraction = 0.34;
       if (t < hitFraction) {
         const u = t / hitFraction;
-        offsetPx = peakBump * (1 - Math.pow(1 - u, 1.7));
+        offsetPx = peakBump * u;
         color = restColor;
       } else {
         const u = (t - hitFraction) / (1 - hitFraction);
         const rawRebound =
-          peakBump * Math.exp(-3.8 * u) * Math.cos(Math.PI * 1.5 * u);
+          peakBump * Math.exp(-3.6 * u) * Math.cos(Math.PI * 1.5 * u);
         offsetPx = Math.max(-7, rawRebound);
         color = BLOCKED_RED;
       }
@@ -168,7 +183,7 @@ export const ActiveArrowRunner = memo(function ActiveArrowRunner({
     }
 
     return { offsetPx, shiftX, opacity, color };
-  }, [mode, travelDist, peakBump, restColor, escapeColor]);
+  }, [mode, travelDist, peakBump, hitFraction, restColor]);
 
   const stemPath = usePathValue((builder) => {
     'worklet';

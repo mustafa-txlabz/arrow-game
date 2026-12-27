@@ -1,6 +1,8 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 import type { ArrowTile } from '../types/game';
 import {
+  ARROW_COLLIDE_HIT_FRACTION,
+  ARROW_TRAVEL_SPEED_PX_PER_MS,
   buildArrowGeometry,
   sliceArrowGeometry,
 } from '../utils/arrowGeometry';
@@ -71,6 +73,11 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
       ? ACTIVE_BLUE
       : baseStrokeColor;
 
+  const restColorRef = useRef(restColor);
+  restColorRef.current = restColor;
+  const escapeStartTimeRef = useRef<number | null>(null);
+  const escapeDoneRef = useRef(false);
+
   const applyColor = (color: string) => {
     if (stemRef.current) stemRef.current.setAttribute('stroke', color);
     if (headPathRef.current) {
@@ -78,6 +85,12 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
       headPathRef.current.setAttribute('stroke', color);
     }
   };
+
+  useEffect(() => {
+    if (arrow.state === 'idle') {
+      applyColor(restColor);
+    }
+  }, [arrow.state, restColor]);
 
   const applySlice = (offsetPx: number, opacity: number, updateHit = true) => {
     const slice = sliceArrowGeometry(geom, offsetPx);
@@ -105,8 +118,10 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
 
   useEffect(() => {
     if (arrow.state === 'idle') {
+      escapeStartTimeRef.current = null;
+      escapeDoneRef.current = false;
       applySlice(0, 1);
-      applyColor(restColor);
+      applyColor(restColorRef.current);
       return;
     }
 
@@ -114,15 +129,19 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
     const startTime = performance.now();
 
     if (arrow.state === 'escaping') {
-      applyColor(arrow.isBlocked ? BLOCKED_RED : ACTIVE_BLUE);
+      if (escapeDoneRef.current) return;
+      if (escapeStartTimeRef.current === null) {
+        escapeStartTimeRef.current = startTime;
+      }
+      const escStart = escapeStartTimeRef.current;
+      applyColor(ACTIVE_BLUE);
       const travelDist = geom.bodyLen + 430;
-      const duration = Math.min(380, Math.max(270, 235 + geom.bodyLen * 0.25));
+      const duration = Math.round(travelDist / ARROW_TRAVEL_SPEED_PX_PER_MS);
 
       const tick = (now: number) => {
-        const rawT = Math.min(1, (now - startTime) / duration);
-        // Smooth progressive ease-in with a responsive initial launch (no abrupt snap)
-        const eased = 0.15 * rawT + 0.85 * rawT * rawT * (1.55 - 0.55 * rawT);
-        const offsetPx = travelDist * eased;
+        const rawT = Math.min(1, (now - escStart) / duration);
+        // Constant velocity matching colliding arrow speed
+        const offsetPx = travelDist * rawT;
         // Smoothstep fade as the tail clears the board edge
         const fadeT = rawT > 0.72 ? (rawT - 0.72) / 0.28 : 0;
         const opacity = 1 - fadeT * fadeT * (3 - 2 * fadeT);
@@ -132,6 +151,7 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
         if (rawT < 1) {
           rafId = requestAnimationFrame(tick);
         } else {
+          escapeDoneRef.current = true;
           onEscapeCompleteRef.current(arrow.id);
         }
       };
@@ -142,10 +162,16 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
 
     if (arrow.state === 'blocked') {
       const peakBump = arrow.bumpDistancePx ?? Math.max(24, cellStep * 0.65);
-      const duration = arrow.bumpDurationMs ?? 520;
-      const hitFraction = 0.34;
+      const hitFraction = ARROW_COLLIDE_HIT_FRACTION;
+      const duration =
+        arrow.bumpDurationMs ??
+        Math.max(
+          90,
+          Math.round(peakBump / ARROW_TRAVEL_SPEED_PX_PER_MS / hitFraction)
+        );
+      const initialColor = restColorRef.current;
 
-      applyColor(restColor);
+      applyColor(initialColor);
 
       const tick = (now: number) => {
         const t = Math.min(1, (now - startTime) / duration);
@@ -153,13 +179,13 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
 
         if (t < hitFraction) {
           const u = t / hitFraction;
-          offsetPx = peakBump * (1 - Math.pow(1 - u, 1.7));
-          applyColor(restColor);
+          offsetPx = peakBump * u;
+          applyColor(initialColor);
         } else {
           // Impact reached: turn permanently red and rebound elastically home
           const u = (t - hitFraction) / (1 - hitFraction);
           const rawRebound =
-            peakBump * Math.exp(-3.8 * u) * Math.cos(Math.PI * 1.5 * u);
+            peakBump * Math.exp(-3.6 * u) * Math.cos(Math.PI * 1.5 * u);
           offsetPx = Math.max(-7, rawRebound);
           applyColor(BLOCKED_RED);
         }
@@ -183,7 +209,7 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
       // Quick subtle mini-shake in place without changing arrow path or routing
       applySlice(0, 1);
       applyColor(BLOCKED_RED);
-      const duration = 240;
+      const duration = 200;
 
       const tick = (now: number) => {
         const t = Math.min(1, (now - startTime) / duration);
@@ -214,13 +240,11 @@ export const AnimatedPathArrow = memo(function AnimatedPathArrow({
   }, [
     arrow.id,
     arrow.state,
-    arrow.isBlocked,
     arrow.bumpDistancePx,
     arrow.bumpDurationMs,
     geom,
     arrowTipScale,
     cellStep,
-    restColor,
   ]);
 
   return (

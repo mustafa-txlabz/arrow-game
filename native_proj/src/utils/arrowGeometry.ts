@@ -2,6 +2,8 @@ import type { ArrowTile, Direction, GridPoint } from '../types/game';
 
 export const BOARD_VIEWBOX = 360;
 export const BOARD_PAD = 16;
+export const ARROW_TRAVEL_SPEED_PX_PER_MS = 0.7;
+export const ARROW_COLLIDE_HIT_FRACTION = 0.5;
 const BACK_EXT_LEN = 16;
 const EXIT_EXT_LEN = 640;
 
@@ -499,3 +501,30 @@ export function findNearestArrowAtBoardPoint(
   };
 }
 
+export interface GuideLineSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+const GUIDE_EXT_LEN = 1200;
+
+/**
+ * Computes a straight sightline segment from an arrow's head cell
+ * outward along its escape direction far past the screen borders.
+ */
+export function computeArrowGuideSegment(
+  arrow: ArrowTile,
+  cellStep: number
+): GuideLineSegment {
+  const head = arrow.cells[arrow.cells.length - 1];
+  const start = cellCenter(head, cellStep);
+  let x2 = start.x;
+  let y2 = start.y;
+  if (arrow.dir === 'RIGHT') x2 = start.x + GUIDE_EXT_LEN;
+  else if (arrow.dir === 'LEFT') x2 = start.x - GUIDE_EXT_LEN;
+  else if (arrow.dir === 'DOWN') y2 = start.y + GUIDE_EXT_LEN;
+  else y2 = start.y - GUIDE_EXT_LEN;
+  return { x1: start.x, y1: start.y, x2, y2 };
+}

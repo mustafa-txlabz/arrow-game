@@ -39,14 +39,18 @@ import {
   Settings,
   Video,
 } from 'lucide-react-native';
+import Svg, { Circle as SvgCircle, Path as SvgPath } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { AdPlacement, ArrowTile, GridPoint } from '../types/game';
 import {
+  ARROW_COLLIDE_HIT_FRACTION,
+  ARROW_TRAVEL_SPEED_PX_PER_MS,
   BOARD_PAD,
   BOARD_VIEWBOX,
   type ArrowPolylineGeometry,
   buildArrowGeometry,
   cellCenter,
+  computeArrowGuideSegment,
   findNearestArrowAtBoardPoint,
 } from '../utils/arrowGeometry';
 import {
@@ -110,7 +114,9 @@ function buildBatchPaths(
   geomById: Map<string, ArrowPolylineGeometry>,
   hintTargetId: string | null,
   previewArrowId: string | null,
-  arrowTipScale: number
+  arrowTipScale: number,
+  showGuides: boolean,
+  cellStep: number
 ): {
   remainingCount: number;
   haloPath: SkPath | null;
@@ -122,6 +128,9 @@ function buildBatchPaths(
   hintHeadPath: SkPath | null;
   previewHaloPath: SkPath | null;
   previewIsBlocked: boolean;
+  guideNormalPath: SkPath | null;
+  guideBlockedPath: SkPath | null;
+  guideActivePath: SkPath | null;
   animatingArrows: ArrowTile[];
 } {
   const haloB = Skia.PathBuilder.Make();
@@ -132,6 +141,9 @@ function buildBatchPaths(
   const hintStemB = Skia.PathBuilder.Make();
   const hintHeadB = Skia.PathBuilder.Make();
   const previewHaloB = Skia.PathBuilder.Make();
+  const guideNormalB = showGuides ? Skia.PathBuilder.Make() : null;
+  const guideBlockedB = showGuides ? Skia.PathBuilder.Make() : null;
+  const guideActiveB = showGuides ? Skia.PathBuilder.Make() : null;
 
   let hasHalo = false;
   let hasBlack = false;
@@ -139,6 +151,9 @@ function buildBatchPaths(
   let hasHint = false;
   let hasPreview = false;
   let previewIsBlocked = false;
+  let hasGuideNormal = false;
+  let hasGuideBlocked = false;
+  let hasGuideActive = false;
   const active: ArrowTile[] = [];
   let remaining = 0;
 
@@ -147,6 +162,29 @@ function buildBatchPaths(
     if (a.state !== 'escaping') {
       remaining += 1;
     }
+
+    const isPreviewed = previewArrowId !== null && a.id === previewArrowId;
+    if (showGuides && a.state !== 'escaping') {
+      const seg = computeArrowGuideSegment(a, cellStep);
+      if (a.id === hintTargetId || (isPreviewed && !a.isBlocked)) {
+        if (guideActiveB) {
+          hasGuideActive = true;
+          guideActiveB.moveTo(seg.x1, seg.y1);
+          guideActiveB.lineTo(seg.x2, seg.y2);
+        }
+      } else if (a.isBlocked) {
+        if (guideBlockedB) {
+          hasGuideBlocked = true;
+          guideBlockedB.moveTo(seg.x1, seg.y1);
+          guideBlockedB.lineTo(seg.x2, seg.y2);
+        }
+      } else if (guideNormalB) {
+        hasGuideNormal = true;
+        guideNormalB.moveTo(seg.x1, seg.y1);
+        guideNormalB.lineTo(seg.x2, seg.y2);
+      }
+    }
+
     if (a.state !== 'idle') {
       active.push(a);
       continue;
@@ -156,7 +194,6 @@ function buildBatchPaths(
     hasHalo = true;
     appendStemToBuilder(haloB, geom);
 
-    const isPreviewed = previewArrowId !== null && a.id === previewArrowId;
     if (isPreviewed) {
       hasPreview = true;
       previewIsBlocked = Boolean(a.isBlocked);
@@ -189,6 +226,9 @@ function buildBatchPaths(
     hintHeadPath: hasHint ? hintHeadB.detach() : null,
     previewHaloPath: hasPreview ? previewHaloB.detach() : null,
     previewIsBlocked,
+    guideNormalPath: hasGuideNormal && guideNormalB ? guideNormalB.detach() : null,
+    guideBlockedPath: hasGuideBlocked && guideBlockedB ? guideBlockedB.detach() : null,
+    guideActivePath: hasGuideActive && guideActiveB ? guideActiveB.detach() : null,
     animatingArrows: active,
   };
 }
@@ -217,6 +257,7 @@ export function GameplayScreen({
   const [arrows, setArrows] = useState<ArrowTile[]>(generated.arrows);
   const [lives, setLives] = useState<number>(MAX_LIVES);
   const [hintTargetId, setHintTargetId] = useState<string | null>(null);
+  const [showGuides, setShowGuides] = useState<boolean>(false);
   const [impactFlash, setImpactFlash] = useState<{
     key: number;
     pt: GridPoint;
@@ -373,6 +414,7 @@ export function GameplayScreen({
     setLives(MAX_LIVES);
     livesRef.current = MAX_LIVES;
     setHintTargetId(null);
+    setShowGuides(false);
     setPreviewArrowId(null);
     setTapPulse(null);
     setImpactFlash(null);
@@ -456,6 +498,7 @@ export function GameplayScreen({
     setLives(MAX_LIVES);
     livesRef.current = MAX_LIVES;
     setHintTargetId(null);
+    setShowGuides(false);
     setImpactFlash(null);
     impactOpacity.value = 0;
     setCelebrating(false);
@@ -799,6 +842,7 @@ export function GameplayScreen({
       if (escapingIdsRef.current.has(arrow.id)) return;
 
       feedback.unlock();
+      setShowGuides(false);
       const gridSize = generated.gridSize;
       const { clear, blockerCell, freeCells } = traceArrowPathFast(
         occGridRef.current,
@@ -836,9 +880,11 @@ export function GameplayScreen({
       const tipContactBuffer = Math.max(cellStep * 0.34, strokeWidth * 1.8);
       const bumpDistancePx = Math.max(cellStep * 0.28, gapCenterDist - tipContactBuffer);
 
-      const hitDurationMs = 70 + freeCells * 16;
-      const reboundDurationMs = 130 + freeCells * 20;
-      const bumpDurationMs = hitDurationMs + reboundDurationMs;
+      const hitDurationMs = bumpDistancePx / ARROW_TRAVEL_SPEED_PX_PER_MS;
+      const bumpDurationMs = Math.max(
+        90,
+        Math.round(hitDurationMs / ARROW_COLLIDE_HIT_FRACTION)
+      );
 
       feedback.playTap();
 
@@ -865,7 +911,7 @@ export function GameplayScreen({
               curr && curr.key === flashKey ? null : curr
             );
           }, 350);
-        }, Math.round(bumpDurationMs * 0.34));
+        }, Math.round(bumpDurationMs * ARROW_COLLIDE_HIT_FRACTION));
       } else {
         feedback.playBlocked();
         if (isFirstPenalty) {
@@ -1292,6 +1338,9 @@ export function GameplayScreen({
     hintHeadPath,
     previewHaloPath,
     previewIsBlocked,
+    guideNormalPath,
+    guideBlockedPath,
+    guideActivePath,
     animatingArrows,
   } = useMemo(
     () =>
@@ -1300,10 +1349,13 @@ export function GameplayScreen({
         levelData.geomById,
         hintTargetId,
         previewArrowId,
-        arrowTipScale
+        arrowTipScale,
+        showGuides,
+        cellStep
       ),
-    [arrows, levelData.geomById, hintTargetId, previewArrowId, arrowTipScale]
+    [arrows, levelData.geomById, hintTargetId, previewArrowId, arrowTipScale, showGuides, cellStep]
   );
+  const guideStrokeWidth = Math.max(0.45, Math.min(0.95, cellStep * 0.055));
 
   const handleUseHint = () => {
     if (statusModal !== 'none' || isAutoEscapingRef.current || remainingCount === 0) return;
@@ -1454,6 +1506,35 @@ export function GameplayScreen({
                   color="#CBD5E1"
                 />
 
+                {/* Optional Sightline Guide Lines (under arrows for instant path tracing) */}
+                {guideNormalPath && (
+                  <Path
+                    path={guideNormalPath}
+                    style="stroke"
+                    color="rgba(71, 85, 105, 0.22)"
+                    strokeWidth={guideStrokeWidth}
+                    strokeCap="round"
+                  />
+                )}
+                {guideBlockedPath && (
+                  <Path
+                    path={guideBlockedPath}
+                    style="stroke"
+                    color="rgba(239, 68, 68, 0.3)"
+                    strokeWidth={guideStrokeWidth}
+                    strokeCap="round"
+                  />
+                )}
+                {guideActivePath && (
+                  <Path
+                    path={guideActivePath}
+                    style="stroke"
+                    color="rgba(37, 137, 255, 0.65)"
+                    strokeWidth={guideStrokeWidth * 1.8}
+                    strokeCap="round"
+                  />
+                )}
+
                 {/* Optional Hint Glow Aura */}
                 {hintStemPath && (
                   <Path
@@ -1581,7 +1662,6 @@ export function GameplayScreen({
                       key={arrow.id}
                       id={arrow.id}
                       mode={arrow.state}
-                      isBlocked={Boolean(arrow.isBlocked)}
                       restColor={restColor}
                       strokeWidth={strokeWidth}
                       arrowTipScale={arrowTipScale}
@@ -1646,8 +1726,6 @@ export function GameplayScreen({
             { paddingBottom: Math.max(16, insets.bottom + 12) },
           ]}
         >
-          <View style={styles.footerSlotLeft} />
-
           <TouchableOpacity
             activeOpacity={0.88}
             onPress={handleUseHint}
@@ -1674,7 +1752,51 @@ export function GameplayScreen({
             )}
           </TouchableOpacity>
 
-          <View style={styles.footerSlotRight} />
+          <TouchableOpacity
+            activeOpacity={0.86}
+            onPress={() => {
+              feedback.playTap();
+              setShowGuides((prev) => !prev);
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: showGuides }}
+            accessibilityLabel={
+              showGuides ? 'Hide arrow sightlines' : 'Show arrow sightlines'
+            }
+            style={[
+              styles.guideFab,
+              showGuides ? styles.guideFabActive : styles.guideFabDefault,
+            ]}
+          >
+            <Svg width={26} height={26} viewBox="0 0 24 24" fill="none">
+              <SvgPath
+                d="M3.5 7H14.5M17.5 7H20.5M3.5 17H14.5M17.5 17H20.5"
+                stroke={showGuides ? '#2589FF' : '#64748B'}
+                strokeWidth={1.55}
+                strokeLinecap="round"
+                opacity={showGuides ? 0.55 : 0.45}
+              />
+              <SvgPath
+                d="M7.6 12H9.8M18.4 12H20.6"
+                stroke={showGuides ? '#2589FF' : '#64748B'}
+                strokeWidth={1.85}
+                strokeLinecap="round"
+              />
+              <SvgCircle
+                cx={4.6}
+                cy={12}
+                r={1.65}
+                fill={showGuides ? '#2589FF' : '#334155'}
+              />
+              <SvgPath
+                d="M11.6 7.9L17.9 12L11.6 16.1L13.2 12L11.6 7.9Z"
+                fill={showGuides ? '#2589FF' : '#334155'}
+                stroke={showGuides ? '#2589FF' : '#334155'}
+                strokeWidth={0.75}
+                strokeLinejoin="round"
+              />
+            </Svg>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -1876,14 +1998,8 @@ const styles = StyleSheet.create({
     bottom: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  footerSlotLeft: {
-    flex: 1,
-    alignItems: 'flex-start',
-  },
-  footerSlotRight: {
-    flex: 1,
+    justifyContent: 'center',
+    gap: 16,
   },
   hintFab: {
     position: 'relative',
@@ -1906,6 +2022,30 @@ const styles = StyleSheet.create({
   hintFabActive: {
     borderWidth: 2,
     borderColor: '#2589FF',
+  },
+  guideFab: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.14,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  guideFabDefault: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(226, 232, 240, 0.9)',
+    shadowColor: '#0F172A',
+  },
+  guideFabActive: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 2,
+    borderColor: '#2589FF',
+    shadowColor: '#2589FF',
+    shadowOpacity: 0.26,
   },
   hintBadge: {
     position: 'absolute',

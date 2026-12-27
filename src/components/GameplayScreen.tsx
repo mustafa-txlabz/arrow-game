@@ -11,10 +11,13 @@ import {
 } from 'lucide-react';
 import type { AdPlacement, ArrowTile, GridPoint } from '../types/game';
 import {
+  ARROW_COLLIDE_HIT_FRACTION,
+  ARROW_TRAVEL_SPEED_PX_PER_MS,
   BOARD_PAD,
   BOARD_VIEWBOX,
   buildGridDotsPath,
   cellCenter,
+  computeArrowGuideSegment,
   findNearestArrowAtBoardPoint,
 } from '../utils/arrowGeometry';
 import {
@@ -63,6 +66,7 @@ export function GameplayScreen({
   const [arrows, setArrows] = useState<ArrowTile[]>(generated.arrows);
   const [lives, setLives] = useState<number>(MAX_LIVES);
   const [hintTargetId, setHintTargetId] = useState<string | null>(null);
+  const [showGuides, setShowGuides] = useState<boolean>(false);
   const [impactFlash, setImpactFlash] = useState<{
     key: number;
     pt: GridPoint;
@@ -312,6 +316,7 @@ export function GameplayScreen({
     setLives(MAX_LIVES);
     livesRef.current = MAX_LIVES;
     setHintTargetId(null);
+    setShowGuides(false);
     setFocusedArrowId(null);
     setTapPulse(null);
     setImpactFlash(null);
@@ -370,6 +375,28 @@ export function GameplayScreen({
     [generated.gridSize, generated.shapeMask, cellStep]
   );
 
+  const guideStrokeWidth = Math.max(0.45, Math.min(0.95, cellStep * 0.055));
+  const guidePaths = useMemo(() => {
+    if (!showGuides) return null;
+    let normalD = '';
+    let blockedD = '';
+    let activeD = '';
+    for (let i = 0; i < arrows.length; i++) {
+      const a = arrows[i];
+      if (a.state === 'escaping') continue;
+      const seg = computeArrowGuideSegment(a, cellStep);
+      const chunk = `M ${seg.x1.toFixed(1)} ${seg.y1.toFixed(1)} L ${seg.x2.toFixed(1)} ${seg.y2.toFixed(1)} `;
+      if (a.id === hintTargetId || (a.id === focusedArrowId && !a.isBlocked)) {
+        activeD += chunk;
+      } else if (a.isBlocked) {
+        blockedD += chunk;
+      } else {
+        normalD += chunk;
+      }
+    }
+    return { normalD, blockedD, activeD };
+  }, [showGuides, arrows, cellStep, hintTargetId, focusedArrowId]);
+
   const handleRestartLevel = () => {
     feedback.playTap();
     clearScheduledTimeouts();
@@ -381,6 +408,7 @@ export function GameplayScreen({
     setLives(MAX_LIVES);
     livesRef.current = MAX_LIVES;
     setHintTargetId(null);
+    setShowGuides(false);
     setImpactFlash(null);
     setCelebrating(false);
     setStatusModal('none');
@@ -649,6 +677,7 @@ export function GameplayScreen({
     if (performance.now() < suppressTapUntilRef.current) return;
 
     feedback.unlock();
+    setShowGuides(false);
     const gridSize = generated.gridSize;
     const { clear, blockerCell, freeCells } = traceArrowPathFast(
       occGridRef.current,
@@ -684,9 +713,11 @@ export function GameplayScreen({
     const tipContactBuffer = Math.max(cellStep * 0.34, strokeWidth * 1.8);
     const bumpDistancePx = Math.max(cellStep * 0.28, gapCenterDist - tipContactBuffer);
 
-    const hitDurationMs = 150 + freeCells * 60;
-    const reboundDurationMs = 320 + freeCells * 50;
-    const bumpDurationMs = hitDurationMs + reboundDurationMs;
+    const hitDurationMs = bumpDistancePx / ARROW_TRAVEL_SPEED_PX_PER_MS;
+    const bumpDurationMs = Math.max(
+      90,
+      Math.round(hitDurationMs / ARROW_COLLIDE_HIT_FRACTION)
+    );
 
     feedback.playTap();
 
@@ -696,15 +727,14 @@ export function GameplayScreen({
         if (isFirstPenalty) {
           setHeartsShakeKey((k) => k + 1);
         }
-        setImpactFlash({ key: Date.now(), pt: blockerCell });
+        const flashKey = Date.now();
+        setImpactFlash({ key: flashKey, pt: blockerCell });
         scheduleTimeout(() => {
           setImpactFlash((curr) =>
-            curr && curr.pt.r === blockerCell.r && curr.pt.c === blockerCell.c
-              ? null
-              : curr
+            curr && curr.key === flashKey ? null : curr
           );
         }, 360);
-      }, Math.round(bumpDurationMs * 0.34));
+      }, Math.round(bumpDurationMs * ARROW_COLLIDE_HIT_FRACTION));
     } else {
       feedback.playBlocked();
       if (isFirstPenalty) {
@@ -1188,6 +1218,39 @@ export function GameplayScreen({
             strokeLinecap="round"
           />
 
+          {/* Optional Sightline Guide Lines (under arrows for instant path tracing) */}
+          {guidePaths && (
+            <g className="pointer-events-none">
+              {guidePaths.normalD && (
+                <path
+                  d={guidePaths.normalD}
+                  fill="none"
+                  stroke="rgba(71, 85, 105, 0.22)"
+                  strokeWidth={guideStrokeWidth}
+                  strokeLinecap="round"
+                />
+              )}
+              {guidePaths.blockedD && (
+                <path
+                  d={guidePaths.blockedD}
+                  fill="none"
+                  stroke="rgba(239, 68, 68, 0.3)"
+                  strokeWidth={guideStrokeWidth}
+                  strokeLinecap="round"
+                />
+              )}
+              {guidePaths.activeD && (
+                <path
+                  d={guidePaths.activeD}
+                  fill="none"
+                  stroke="rgba(37, 137, 255, 0.65)"
+                  strokeWidth={guideStrokeWidth * 1.8}
+                  strokeLinecap="round"
+                />
+              )}
+            </g>
+          )}
+
           {/* Bent & Custom Path Arrows */}
           {arrows.map((arrow) => (
             <AnimatedPathArrow
@@ -1243,9 +1306,7 @@ export function GameplayScreen({
         </svg>
 
         {/* Floating Bottom Controls over Open Canvas */}
-        <div className="safe-bottom pointer-events-none absolute right-4 bottom-4 left-4 flex items-center justify-between">
-          <div className="flex flex-1 justify-start" />
-
+        <div className="safe-bottom pointer-events-none absolute right-4 bottom-4 left-4 flex items-center justify-center gap-4">
           <button
             type="button"
             onClick={handleUseHint}
@@ -1271,7 +1332,44 @@ export function GameplayScreen({
             )}
           </button>
 
-          <div className="flex-1" />
+          <button
+            type="button"
+            onClick={() => {
+              feedback.playTap();
+              setShowGuides((prev) => !prev);
+            }}
+            aria-pressed={showGuides}
+            aria-label={showGuides ? 'Hide arrow sightlines' : 'Show arrow sightlines'}
+            className={`pointer-events-auto flex h-[54px] w-[54px] items-center justify-center rounded-full transition-all active:scale-92 ${
+              showGuides
+                ? 'bg-blue-50 ring-2 ring-[#2589FF] shadow-[0_8px_24px_-4px_rgba(37,137,255,0.28)]'
+                : 'bg-white ring-1 ring-slate-200/90 shadow-[0_8px_24px_-4px_rgba(15,23,42,0.12)]'
+            }`}
+          >
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M3.5 7H14.5M17.5 7H20.5M3.5 17H14.5M17.5 17H20.5"
+                stroke={showGuides ? '#2589FF' : '#64748B'}
+                strokeWidth="1.55"
+                strokeLinecap="round"
+                opacity={showGuides ? 0.55 : 0.45}
+              />
+              <path
+                d="M7.6 12H9.8M18.4 12H20.6"
+                stroke={showGuides ? '#2589FF' : '#64748B'}
+                strokeWidth="1.85"
+                strokeLinecap="round"
+              />
+              <circle cx="4.6" cy="12" r="1.65" fill={showGuides ? '#2589FF' : '#334155'} />
+              <path
+                d="M11.6 7.9L17.9 12L11.6 16.1L13.2 12L11.6 7.9Z"
+                fill={showGuides ? '#2589FF' : '#334155'}
+                stroke={showGuides ? '#2589FF' : '#334155'}
+                strokeWidth="0.75"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
         </div>
       </motion.div>
 
