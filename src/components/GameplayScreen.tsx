@@ -4,12 +4,10 @@ import {
   ChevronLeft,
   Heart,
   Lightbulb,
-  Minimize2,
   Navigation2,
   RotateCcw,
   Settings,
   Video,
-  ZoomIn,
 } from 'lucide-react';
 import type { AdPlacement, ArrowTile, GridPoint } from '../types/game';
 import {
@@ -73,7 +71,6 @@ export function GameplayScreen({
   const [confettiKey, setConfettiKey] = useState<number>(0);
   const [heartsShakeKey, setHeartsShakeKey] = useState<number>(0);
   const [statusModal, setStatusModal] = useState<'none' | 'cleared' | 'failed'>('none');
-  const [isZoomed, setIsZoomed] = useState<boolean>(false);
   const [focusedArrowId, setFocusedArrowId] = useState<string | null>(null);
   const [tapPulse, setTapPulse] = useState<{
     key: number;
@@ -198,8 +195,6 @@ export function GameplayScreen({
           `${vbX.toFixed(3)} ${vbY.toFixed(3)} ${vbW.toFixed(3)} ${vbH.toFixed(3)}`
         );
       }
-      const zoomedNow = next.zoom > 1.08;
-      setIsZoomed((prev) => (prev === zoomedNow ? prev : zoomedNow));
     },
     []
   );
@@ -1249,41 +1244,7 @@ export function GameplayScreen({
 
         {/* Floating Bottom Controls over Open Canvas */}
         <div className="safe-bottom pointer-events-none absolute right-4 bottom-4 left-4 flex items-center justify-between">
-          <div className="flex flex-1 justify-start">
-            {isZoomed ? (
-              <button
-                type="button"
-                onClick={() => {
-                  feedback.playTap();
-                  resetZoomTransform(true);
-                }}
-                aria-label="Reset zoom to fit board"
-                className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-3.5 text-[13px] font-bold text-slate-800 shadow-md backdrop-blur-xs transition-transform active:scale-95"
-              >
-                <Minimize2 className="h-3.5 w-3.5 text-[#2589FF]" />
-                <span className="font-mono-tabular">1.0×</span>
-              </button>
-            ) : generated.gridSize >= 18 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  feedback.playTap();
-                  zoomToBoardPoint(
-                    BOARD_VIEWBOX * 0.5,
-                    BOARD_VIEWBOX * 0.5,
-                    generated.gridSize >= 28 ? 2.4 : 2.0
-                  );
-                }}
-                aria-label="Zoom in for precision tapping"
-                className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-3.5 text-[13px] font-bold text-slate-800 shadow-md backdrop-blur-xs transition-transform active:scale-95"
-              >
-                <ZoomIn className="h-3.5 w-3.5 text-[#2589FF]" />
-                <span className="font-mono-tabular">
-                  {generated.gridSize >= 28 ? '2.4×' : '2.0×'}
-                </span>
-              </button>
-            ) : null}
-          </div>
+          <div className="flex flex-1 justify-start" />
 
           <button
             type="button"

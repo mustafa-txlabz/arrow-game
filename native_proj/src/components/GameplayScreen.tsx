@@ -20,7 +20,6 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   Easing,
   runOnJS,
-  useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -35,12 +34,10 @@ import {
   ChevronLeft,
   Heart,
   Lightbulb,
-  Minimize2,
   Navigation2,
   RotateCcw,
   Settings,
   Video,
-  ZoomIn,
 } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { AdPlacement, ArrowTile, GridPoint } from '../types/game';
@@ -227,7 +224,6 @@ export function GameplayScreen({
   const [celebrating, setCelebrating] = useState<boolean>(false);
   const [confettiKey, setConfettiKey] = useState<number>(0);
   const [statusModal, setStatusModal] = useState<'none' | 'cleared' | 'failed'>('none');
-  const [isZoomed, setIsZoomed] = useState<boolean>(false);
   const [previewArrowId, setPreviewArrowId] = useState<string | null>(null);
   const [tapPulse, setTapPulse] = useState<{
     key: number;
@@ -258,6 +254,8 @@ export function GameplayScreen({
   const previewActive = useSharedValue(false);
   const heartsShakeX = useSharedValue(0);
   const boardShakeX = useSharedValue(0);
+  const impactR = useSharedValue(4);
+  const impactOpacity = useSharedValue(0);
 
   // Full-bleed playfield camera shared values (GPU-driven at 120fps)
   const initialWin = Dimensions.get('window');
@@ -378,21 +376,13 @@ export function GameplayScreen({
     setPreviewArrowId(null);
     setTapPulse(null);
     setImpactFlash(null);
+    impactOpacity.value = 0;
     setCelebrating(false);
     setStatusModal('none');
     resetZoomTransform(false);
     feedback.unlock();
     return clearScheduledTimeouts;
   }, [generated, levelData.initialCellOwner, resetZoomTransform]);
-
-  useAnimatedReaction(
-    () => zoom.value > 1.08,
-    (curr, prev) => {
-      if (curr !== prev) {
-        runOnJS(setIsZoomed)(curr);
-      }
-    }
-  );
 
   const handlePlayfieldLayout = useCallback(
     (w: number, h: number) => {
@@ -467,6 +457,7 @@ export function GameplayScreen({
     livesRef.current = MAX_LIVES;
     setHintTargetId(null);
     setImpactFlash(null);
+    impactOpacity.value = 0;
     setCelebrating(false);
     setStatusModal('none');
     resetZoomTransform(false);
@@ -478,6 +469,7 @@ export function GameplayScreen({
     livesRef.current = MAX_LIVES;
     setLives(MAX_LIVES);
     setImpactFlash(null);
+    impactOpacity.value = 0;
     setArrows((prev) =>
       prev.map((a) => ({
         ...a,
@@ -856,14 +848,23 @@ export function GameplayScreen({
           if (isFirstPenalty) {
             triggerHeartsShake();
           }
-          setImpactFlash({ key: Date.now(), pt: blockerCell });
+          const flashKey = Date.now();
+          setImpactFlash({ key: flashKey, pt: blockerCell });
+          impactR.value = 4;
+          impactOpacity.value = 0.85;
+          impactR.value = withTiming(Math.max(16, cellStep * 0.45), {
+            duration: 340,
+            easing: Easing.out(Easing.cubic),
+          });
+          impactOpacity.value = withTiming(0, {
+            duration: 340,
+            easing: Easing.out(Easing.cubic),
+          });
           scheduleTimeout(() => {
             setImpactFlash((curr) =>
-              curr && curr.pt.r === blockerCell.r && curr.pt.c === blockerCell.c
-                ? null
-                : curr
+              curr && curr.key === flashKey ? null : curr
             );
-          }, 300);
+          }, 350);
         }, Math.round(bumpDurationMs * 0.34));
       } else {
         feedback.playBlocked();
@@ -895,6 +896,8 @@ export function GameplayScreen({
       cellStep,
       findClearBlockedArrows,
       generated.gridSize,
+      impactOpacity,
+      impactR,
       strokeWidth,
       triggerAutoEscapeCascade,
       triggerHeartsShake,
@@ -1618,25 +1621,17 @@ export function GameplayScreen({
                   </Group>
                 )}
 
-                {/* Collision ripple highlight at obstructing cell */}
+                {/* Collision ripple flash at obstructing cell on blocked tap (matches Web) */}
                 {impactCenter && (
-                  <Group>
-                    <Circle
-                      cx={impactCenter.x}
-                      cy={impactCenter.y}
-                      r={Math.max(12, cellStep * 0.38)}
-                      color="rgba(239, 68, 68, 0.14)"
-                      style="fill"
-                    />
-                    <Circle
-                      cx={impactCenter.x}
-                      cy={impactCenter.y}
-                      r={Math.max(12, cellStep * 0.38)}
-                      color="#EF4444"
-                      style="stroke"
-                      strokeWidth={2.5}
-                    />
-                  </Group>
+                  <Circle
+                    cx={impactCenter.x}
+                    cy={impactCenter.y}
+                    r={impactR}
+                    color="#EF4444"
+                    opacity={impactOpacity}
+                    style="stroke"
+                    strokeWidth={2.5}
+                  />
                 )}
               </Group>
             </Canvas>
@@ -1651,41 +1646,7 @@ export function GameplayScreen({
             { paddingBottom: Math.max(16, insets.bottom + 12) },
           ]}
         >
-          <View style={styles.footerSlotLeft}>
-            {isZoomed ? (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => {
-                  feedback.playTap();
-                  resetZoomTransform(true);
-                }}
-                accessibilityLabel="Reset zoom to fit board"
-                style={styles.resetZoomPill}
-              >
-                <Minimize2 size={15} color="#2589FF" strokeWidth={2.3} />
-                <Text style={styles.resetZoomText}>1.0×</Text>
-              </TouchableOpacity>
-            ) : generated.gridSize >= 18 ? (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => {
-                  feedback.playTap();
-                  zoomToBoardPoint(
-                    BOARD_VIEWBOX * 0.5,
-                    BOARD_VIEWBOX * 0.5,
-                    generated.gridSize >= 28 ? 2.4 : 2.0
-                  );
-                }}
-                accessibilityLabel="Zoom in for precision tapping"
-                style={styles.resetZoomPill}
-              >
-                <ZoomIn size={15} color="#2589FF" strokeWidth={2.3} />
-                <Text style={styles.resetZoomText}>
-                  {generated.gridSize >= 28 ? '2.4×' : '2.0×'}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+          <View style={styles.footerSlotLeft} />
 
           <TouchableOpacity
             activeOpacity={0.88}
@@ -1923,28 +1884,6 @@ const styles = StyleSheet.create({
   },
   footerSlotRight: {
     flex: 1,
-  },
-  resetZoomPill: {
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(203, 213, 225, 0.9)',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    elevation: 4,
-  },
-  resetZoomText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1E293B',
-    fontVariant: ['tabular-nums'],
   },
   hintFab: {
     position: 'relative',
