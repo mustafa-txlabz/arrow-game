@@ -2,6 +2,8 @@
 
 Standalone React Native (Expo SDK 58 / React Native 0.88) build of **Arrow Escape**, preserving 100% of the deterministic procedural puzzle generator, collision/rebound physics, and clean minimalist UI using native components.
 
+> **Web Version Reference:** For the web browser and PWA version of Arrow Escape (built with React, Vite, and Tailwind CSS), please see the [Root README](../README.md).
+
 ---
 
 ## Architecture & Features

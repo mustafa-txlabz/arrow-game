@@ -15,10 +15,10 @@ import type { GameSettings } from '../types/game';
 
 // Replace '#' with your deployed Vercel URLs after hosting public/*.html
 const LEGAL_LINKS = [
-  { key: 'privacy', label: 'Privacy Policy', href: '#', icon: 'privacy' },
-  { key: 'terms', label: 'Terms of Service', href: '#', icon: 'terms' },
-  { key: 'safety', label: 'Data Safety', href: '#', icon: 'safety' },
-  { key: 'support', label: 'Support & Help', href: '#', icon: 'support' },
+  { key: 'privacy', label: 'Privacy Policy', href: '/privacy-policy.html', icon: 'privacy' },
+  { key: 'terms', label: 'Terms of Service', href: '/terms-of-service.html', icon: 'terms' },
+  { key: 'safety', label: 'Data Safety', href: '/data-safety.html', icon: 'safety' },
+  { key: 'support', label: 'Support & Help', href: '/support.html', icon: 'support' },
 ] as const;
 
 interface SettingsModalProps {
@@ -135,7 +135,7 @@ export function SettingsModal({
           </p>
           <div className="space-y-2">
             {LEGAL_LINKS.map((item) => {
-              const isExternal = item.href !== '#';
+              const isExternal = true;
               return (
                 <a
                   key={item.key}
